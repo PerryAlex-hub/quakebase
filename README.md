@@ -5,7 +5,7 @@
 
 **Shake your database change before real users do.**
 
-A small migration can lock a table and freeze a live app. Quakebase runs your migration on a temporary Postgres while simulated users are querying it, then shows which requests got stuck, for how long, and which lock caused it. It also checks whether the migration lost or changed any data, whether the old version of your app still works after it, and what happens if it stops halfway.
+A small migration can lock a table and freeze a live app. Quakebase runs your migration on a temporary Postgres while simulated users are querying it, then shows which requests got stuck, for how long, and which lock caused it. It also checks whether the migration lost or changed any data, whether the old version of your app still works after it, and what happens if it stops halfway. A second command checks what happens when someone taps "Pay" twice.
 
 ![Replay of a migration that locked out all 50 users](docs/replay.png)
 
@@ -143,6 +143,46 @@ If the next version of your app sends different queries, put them in a second fi
 
 See [`examples`](examples) for the files the demo uses.
 
+### Find double actions
+
+People tap "Pay" twice, and apps retry when the connection drops. `quakebase double` runs one action twice and checks that the result matches doing it once:
+
+```sh
+quakebase double demo
+```
+
+```text
+Tap again later: safe
+Tap twice at the same moment: not safe
+Connection drops, then tap again: not safe
+
+FAIL
+  - Tap twice at the same moment: payments has 2 rows instead of 1, wallets.balance is 40 instead of 70.
+      1. Tap 1: SELECT 1 FROM orders WHERE id = 1 AND status = 'unpaid'
+      2. Tap 2: SELECT 1 FROM orders WHERE id = 1 AND status = 'unpaid'
+      3. Tap 2: UPDATE wallets SET balance = balance - 30 WHERE user_id = 1
+      ...
+```
+
+Run `quakebase double demo --safe` to see the fixed version. To test your own action, write the SQL your app runs, in order:
+
+```sql
+-- stop if: no rows
+SELECT 1 FROM orders WHERE id = 1 AND status = 'unpaid';
+
+UPDATE wallets SET balance = balance - 30 WHERE user_id = 1;
+
+UPDATE orders SET status = 'paid' WHERE id = 1;
+```
+
+```sh
+quakebase double --setup schema.sql --action pay.sql
+```
+
+`stop if: rows` and `stop if: no rows` stand for the `if` in your app's code. For a write, they look at how many rows it changed. Use a small amount of data, because each try gets its own copy of the database.
+
+Use `--allow` for tables or columns that may change twice, such as a log. `--max-orders` (default `150`) limits how many step orders it tries.
+
 ### Test every pull request
 
 Quakebase is also a GitHub Action. It tests the migrations a pull request adds, comments the result and fails the check if it finds problems. Everything runs on your own GitHub runner.
@@ -224,6 +264,7 @@ Run `quakebase run --help` for the full list.
 - Your migration runs several times, on separate databases in one Postgres. Commands that affect the whole server, such as `CREATE ROLE`, fail the second time unless you use `--skip-data`, `--skip-versions` and `--skip-stops` together.
 - The halfway check tries the first 10 stopping points. It assumes you would run the whole file again from the start.
 - The version check runs each query once and only knows the queries in your files.
+- The double action check runs only SQL. It can't see code, payment providers or emails between the steps. It tries two taps, and it switches between them only between statements. Generated ids, and values that differ on every run, are not compared.
 - Only Postgres 16 is supported for now.
 - The default sandbox can't run as root. Use a normal user or `--docker`.
 - Only run SQL files you trust. They run with full rights inside the temporary database.
@@ -234,7 +275,7 @@ Run `quakebase run --help` for the full list.
 - [x] Check for lost or changed data
 - [x] Check old and new versions of an app against the change
 - [x] Stop a migration halfway and check what it leaves behind
-- [ ] Find double actions, such as one payment going through twice
+- [x] Find double actions, such as one payment going through twice
 - [x] GitHub Action that comments on pull requests
 - [x] Replay page with a timeline
 

@@ -52,6 +52,7 @@ The build writes `internal/replay/page.html`. Commit that file too, so people ca
 | `internal/migration` | Splits and runs SQL |
 | `internal/compat` | Checks old and new app versions |
 | `internal/datacheck` | Finds lost or changed data |
+| `internal/double` | Runs one action twice in different orders |
 | `internal/halfway` | Stops the migration at different points |
 | `internal/watch` | Watches locks |
 | `internal/report` | Works out and prints the result |
