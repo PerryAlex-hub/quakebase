@@ -44,3 +44,30 @@ jobs:
       - run: go test ./internal/quake
         env:
           QUAKEBASE_TEST_DOCKER: "1"
+      - run: shellcheck action/*.sh
+      - run: bash action/run_test.sh
+
+  action:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./
+        with:
+          migration: examples/safe.sql
+          setup: examples/schema.sql
+          traffic: examples/traffic.sql
+          flags: --users 20 --max-freeze 3s
+      - id: rename
+        continue-on-error: true
+        uses: ./
+        with:
+          migration: examples/rename.sql
+          setup: examples/schema.sql
+          traffic: examples/traffic.sql
+          new-traffic: examples/new-traffic.sql
+          comment: false
+      - run: test "${{ steps.rename.outcome }}" = failure
