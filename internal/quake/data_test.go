@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/PerryAlex-hub/quakebase/internal/halfway"
 	"github.com/PerryAlex-hub/quakebase/internal/migration"
 	"github.com/PerryAlex-hub/quakebase/internal/report"
 	"github.com/PerryAlex-hub/quakebase/internal/sandbox"
@@ -35,7 +36,7 @@ func startBox(t *testing.T) sandbox.Sandbox {
 			t.Error(err)
 		}
 	})
-	if err := migration.Run(t.Context(), box.URL(), "quakebase_setup", dataSetup, false); err != nil {
+	if _, err := migration.Run(t.Context(), box.URL(), "quakebase_setup", migration.Split(dataSetup)); err != nil {
 		t.Fatal(err)
 	}
 	return box
@@ -66,7 +67,7 @@ func TestDataCheck(t *testing.T) {
 	box := startBox(t)
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			practice, err := rehearse(t.Context(), box.URL(), Config{Migration: test.sql, Allow: test.allow, SkipCompat: true}, nil, nil)
+			practice, err := rehearse(t.Context(), box.URL(), Config{Migration: test.sql, Allow: test.allow, SkipCompat: true, SkipStops: true}, nil, nil)
 			if err != nil || practice.failed {
 				t.Fatal(err, practice.failed)
 			}
@@ -101,7 +102,7 @@ func TestAppVersions(t *testing.T) {
 	box := startBox(t)
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			practice, err := rehearse(t.Context(), box.URL(), Config{Migration: test.sql, SkipData: true},
+			practice, err := rehearse(t.Context(), box.URL(), Config{Migration: test.sql, SkipData: true, SkipStops: true},
 				[]traffic.Query{{Name: "old", SQL: test.old}}, []traffic.Query{{Name: "new", SQL: test.new}})
 			if err != nil || practice.failed {
 				t.Fatal(err, practice.failed)
@@ -109,6 +110,53 @@ func TestAppVersions(t *testing.T) {
 			got := practice.compat
 			if got.OldWorks() != test.oldWorks || got.NewWorksEarly() != test.newEarly || len(got.Notes) != test.notes {
 				t.Errorf("unexpected result: %+v", got)
+			}
+		})
+	}
+}
+
+func TestStopHalfway(t *testing.T) {
+	tests := []struct {
+		name        string
+		sql         string
+		transaction bool
+		points      int
+		want        []string
+	}{
+		{name: "one step", sql: "ALTER TABLE users ADD age int;"},
+		{name: "not repeatable", sql: "ALTER TABLE users ADD age int; ALTER TABLE users ADD city text;", points: 1, want: []string{"already exists"}},
+		{name: "repeatable", sql: "ALTER TABLE users ADD IF NOT EXISTS age int; ALTER TABLE users ADD IF NOT EXISTS city text;", points: 1},
+		{name: "transaction", sql: "ALTER TABLE users ADD age int; ALTER TABLE users ADD city text;", transaction: true},
+		{name: "runs twice", sql: "UPDATE users SET name = name || '!'; SELECT 1;", points: 1, want: []string{"wrong data in: users"}},
+		{name: "random values are ignored", sql: "UPDATE users SET name = random()::text; SELECT 1;", points: 1},
+		{name: "app breaks in between", sql: "ALTER TABLE users RENAME name TO n; ALTER TABLE users RENAME n TO name;", points: 1, want: []string{"the app breaks", "does not exist"}},
+		{name: "broken index", sql: "CREATE INDEX CONCURRENTLY by_name ON users (name);", points: 1, want: []string{"already exists"}},
+		{name: "hidden broken index", sql: "CREATE INDEX CONCURRENTLY IF NOT EXISTS by_name ON users (name);", points: 1, want: []string{"broken index: by_name"}},
+		{name: "repeatable index", sql: "DROP INDEX CONCURRENTLY IF EXISTS by_name; CREATE INDEX CONCURRENTLY by_name ON users (name);", points: 2},
+	}
+	box := startBox(t)
+	queries := []traffic.Query{{Name: "read", SQL: "SELECT name FROM users"}}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			config := Config{Migration: test.sql, Transaction: test.transaction, SkipData: true}
+			practice, err := rehearse(t.Context(), box.URL(), config, queries, nil)
+			if err != nil || practice.failed {
+				t.Fatal(err, practice.failed)
+			}
+			got, err := halfway.Check(t.Context(), halfway.Input{
+				URL: box.URL(), Statements: config.statements(), Saved: practice.saved,
+				Clean: practice.clean, Queries: queries, Before: practice.before.OldBefore,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Points != test.points || len(got.Problems) != len(test.want) {
+				t.Fatalf("got %d points and %q, want %d points and %q", got.Points, got.Problems, test.points, test.want)
+			}
+			for i, want := range test.want {
+				if !strings.Contains(got.Problems[i], want) {
+					t.Errorf("got %q, want %q", got.Problems[i], want)
+				}
 			}
 		})
 	}

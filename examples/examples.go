@@ -22,3 +22,6 @@ var Rename string
 
 //go:embed new-traffic.sql
 var NewTraffic string
+
+//go:embed halfway.sql
+var Halfway string
