@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/PerryAlex-hub/quakebase/internal/datacheck"
 	"github.com/PerryAlex-hub/quakebase/internal/migration"
 	"github.com/PerryAlex-hub/quakebase/internal/report"
 	"github.com/PerryAlex-hub/quakebase/internal/sandbox"
+	"github.com/PerryAlex-hub/quakebase/internal/traffic"
 )
 
 const dataSetup = `
@@ -66,13 +66,49 @@ func TestDataCheck(t *testing.T) {
 	box := startBox(t)
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			result, err := datacheck.Run(t.Context(), box.URL(), test.sql, false, test.allow)
-			if err != nil {
-				t.Fatal(err)
+			practice, err := rehearse(t.Context(), box.URL(), Config{Migration: test.sql, Allow: test.allow, SkipCompat: true}, nil, nil)
+			if err != nil || practice.failed {
+				t.Fatal(err, practice.failed)
 			}
-			problems := report.Build(report.Input{Data: result}).Problems()
+			problems := report.Build(report.Input{Data: practice.data}).Problems()
 			if strings.Join(problems, "\n") != strings.Join(test.want, "\n") {
 				t.Errorf("got %q, want %q", problems, test.want)
+			}
+		})
+	}
+}
+
+func TestAppVersions(t *testing.T) {
+	const byName, byFullName = "SELECT id, name FROM users", "SELECT id, full_name FROM users"
+	tests := []struct {
+		name     string
+		sql      string
+		old      string
+		new      string
+		oldWorks bool
+		newEarly bool
+		notes    int
+	}{
+		{"rename", "ALTER TABLE users RENAME name TO full_name;", byName, byFullName, false, false, 0},
+		{"rename hidden by star", "ALTER TABLE users RENAME name TO full_name;", "SELECT * FROM users", byFullName, false, false, 0},
+		{"new column", "ALTER TABLE users ADD full_name text;", byName, byFullName, true, false, 0},
+		{"dropped column", "ALTER TABLE users DROP name;", byName, "SELECT id FROM users", false, true, 0},
+		{"new required column", "ALTER TABLE extra ADD kind text NOT NULL DEFAULT 'x'; ALTER TABLE extra ALTER kind DROP DEFAULT;",
+			"INSERT INTO extra (note) VALUES ('d')", "INSERT INTO extra (note, kind) VALUES ('d', 'y')", false, false, 0},
+		{"wider type", "ALTER TABLE users ALTER id TYPE bigint;", byName, byName, true, true, 1},
+		{"already broken", "SELECT 1;", "SELECT nothing FROM users", byName, true, true, 1},
+	}
+	box := startBox(t)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			practice, err := rehearse(t.Context(), box.URL(), Config{Migration: test.sql, SkipData: true},
+				[]traffic.Query{{Name: "old", SQL: test.old}}, []traffic.Query{{Name: "new", SQL: test.new}})
+			if err != nil || practice.failed {
+				t.Fatal(err, practice.failed)
+			}
+			got := practice.compat
+			if got.OldWorks() != test.oldWorks || got.NewWorksEarly() != test.newEarly || len(got.Notes) != test.notes {
+				t.Errorf("unexpected result: %+v", got)
 			}
 		})
 	}

@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/PerryAlex-hub/quakebase/internal/compat"
 	"github.com/PerryAlex-hub/quakebase/internal/datacheck"
 	"github.com/PerryAlex-hub/quakebase/internal/traffic"
 	"github.com/PerryAlex-hub/quakebase/internal/watch"
@@ -18,6 +19,8 @@ type Input struct {
 	Results      []traffic.Result
 	Findings     watch.Findings
 	Data         datacheck.Result
+	Compat       compat.Result
+	CopyFailed   bool
 	Start        time.Time
 	End          time.Time
 	MigrationErr error
@@ -93,7 +96,7 @@ func (r Report) Problems() []string {
 			problems = append(problems, fmt.Sprintf("%s: %s.", finding.Where, finding.Text))
 		}
 	}
-	return problems
+	return append(problems, r.Compat.Problems()...)
 }
 
 func (r Report) Write(w io.Writer) {
@@ -112,6 +115,7 @@ func (r Report) Write(w io.Writer) {
 	}
 
 	r.writeData(w)
+	r.writeCompat(w)
 
 	problems := r.Problems()
 	if len(problems) == 0 {
@@ -136,6 +140,33 @@ func (r Report) writeData(w io.Writer) {
 	for _, note := range r.Data.Notes {
 		fmt.Fprintln(w, "Note:", note)
 	}
+}
+
+func (r Report) writeCompat(w io.Writer) {
+	if r.CopyFailed {
+		fmt.Fprintln(w, "\nNote: data and app versions were not checked, because the migration failed on a quiet copy.")
+	}
+	if !r.Compat.Ran {
+		return
+	}
+	fmt.Fprintf(w, "\nOld app on the new database: %s\n", verdict(r.Compat.OldOnNew))
+	if r.Compat.HasNew {
+		fmt.Fprintf(w, "New app on the old database: %s\n", verdict(r.Compat.NewOnOld))
+		fmt.Fprintf(w, "New app on the new database: %s\n", verdict(r.Compat.NewOnNew))
+	}
+	if advice := r.Compat.Advice(); advice != "" {
+		fmt.Fprintln(w, "Advice:", advice)
+	}
+	for _, note := range r.Compat.Notes {
+		fmt.Fprintln(w, "Note:", note)
+	}
+}
+
+func verdict(problems []string) string {
+	if len(problems) == 0 {
+		return "works"
+	}
+	return "breaks"
 }
 
 func blocks(mode string) string {
