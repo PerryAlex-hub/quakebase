@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"syscall"
 	"time"
@@ -48,7 +50,7 @@ func execute(ctx context.Context, args []string) (bool, error) {
 	}
 	switch command {
 	case "demo", "run":
-		config, err := parseFlags(command, args[1:])
+		out, config, err := parseFlags(command, args[1:])
 		if err != nil {
 			return false, err
 		}
@@ -57,6 +59,13 @@ func execute(ctx context.Context, args []string) (bool, error) {
 			return false, err
 		}
 		result.Write(os.Stdout)
+		if out.summary != "" {
+			var markdown bytes.Buffer
+			result.WriteMarkdown(&markdown, out.name)
+			if err := os.WriteFile(out.summary, markdown.Bytes(), 0o644); err != nil {
+				return false, fmt.Errorf("write the summary: %w", err)
+			}
+		}
 		return len(result.Problems()) == 0, nil
 	case "version", "--version":
 		fmt.Println(version())
@@ -68,9 +77,16 @@ func execute(ctx context.Context, args []string) (bool, error) {
 	return false, fmt.Errorf("unknown command %q\n\n%s", command, usage)
 }
 
-func parseFlags(command string, args []string) (quake.Config, error) {
+type output struct {
+	name    string
+	summary string
+}
+
+func parseFlags(command string, args []string) (output, quake.Config, error) {
 	var config quake.Config
-	var setup, change, traffic, newTraffic string
+	var out output
+	var setup []string
+	var change, traffic, newTraffic string
 	var safe, lossy, rename, halfway bool
 
 	flags := flag.NewFlagSet("quakebase "+command, flag.ContinueOnError)
@@ -80,11 +96,15 @@ func parseFlags(command string, args []string) (quake.Config, error) {
 		flags.BoolVar(&rename, "rename", false, "run a demo migration that breaks the old app")
 		flags.BoolVar(&halfway, "halfway", false, "run a demo migration that is unsafe to run again if it stops")
 	} else {
-		flags.StringVar(&setup, "setup", "", "SQL file that creates tables and fake data")
+		flags.Func("setup", "SQL file that creates tables and fake data (repeatable, runs in order)", func(path string) error {
+			setup = append(setup, path)
+			return nil
+		})
 		flags.StringVar(&change, "migration", "", "SQL file with the change to test")
 		flags.StringVar(&traffic, "traffic", "", "SQL file with the queries users send")
 		flags.StringVar(&newTraffic, "new-traffic", "", "optional SQL file with the queries the next version of the app sends")
 	}
+	flags.StringVar(&out.summary, "summary", "", "also write the report to this file as Markdown")
 	flags.IntVar(&config.Users.Users, "users", 50, "users sending queries at the same time")
 	flags.DurationVar(&config.Users.Pause, "pause", 50*time.Millisecond, "average pause between a user's queries")
 	flags.DurationVar(&config.Users.Timeout, "timeout", 5*time.Second, "how long a user waits before giving up")
@@ -103,13 +123,14 @@ func parseFlags(command string, args []string) (quake.Config, error) {
 	flags.StringVar(&config.Sandbox.CPUs, "cpus", "", "CPU limit, such as 0.5 (needs --docker)")
 	flags.StringVar(&config.Sandbox.Memory, "memory", "", "memory limit, such as 512m (needs --docker)")
 	if err := flags.Parse(args); err != nil {
-		return config, err
+		return out, config, err
 	}
 	if flags.NArg() > 0 {
-		return config, fmt.Errorf("unexpected argument %q", flags.Arg(0))
+		return out, config, fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	}
 
 	if command == "demo" {
+		out.name = "demo"
 		config.Setup, config.Traffic, config.Migration = examples.Schema, examples.Traffic, examples.Dangerous
 		chosen := 0
 		for _, demo := range []bool{safe, lossy, rename, halfway} {
@@ -119,7 +140,7 @@ func parseFlags(command string, args []string) (quake.Config, error) {
 		}
 		switch {
 		case chosen > 1:
-			return config, errors.New("choose only one demo")
+			return out, config, errors.New("choose only one demo")
 		case safe:
 			config.Migration = examples.Safe
 		case lossy:
@@ -130,23 +151,31 @@ func parseFlags(command string, args []string) (quake.Config, error) {
 			config.Migration = examples.Halfway
 			config.Allow = append(config.Allow, "wallets.balance")
 		}
-		return config, nil
+		return out, config, nil
 	}
 
+	out.name = filepath.Base(change)
+	if len(setup) == 0 {
+		return out, config, errors.New("--setup is required")
+	}
 	var err error
-	if config.Setup, err = readFile("setup", setup); err != nil {
-		return config, err
+	for _, path := range setup {
+		sql, err := readFile("setup", path)
+		if err != nil {
+			return out, config, err
+		}
+		config.Setup += sql + "\n;\n"
 	}
 	if config.Migration, err = readFile("migration", change); err != nil {
-		return config, err
+		return out, config, err
 	}
 	if config.Traffic, err = readFile("traffic", traffic); err != nil {
-		return config, err
+		return out, config, err
 	}
 	if newTraffic != "" {
 		config.NewTraffic, err = readFile("new-traffic", newTraffic)
 	}
-	return config, err
+	return out, config, err
 }
 
 func readFile(name, path string) (string, error) {

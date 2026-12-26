@@ -1,0 +1,55 @@
+name: Quakebase
+description: Test Postgres migrations under simulated traffic and comment the result on the pull request.
+author: Perry Alex
+branding:
+  icon: activity
+  color: orange
+
+inputs:
+  migration:
+    description: The migration to test. With a pattern such as db/migrations/*.sql, tests the files the pull request adds.
+    required: true
+  setup:
+    description: SQL files that create tables and fake data, one path or pattern per line. Migrations being tested are left out.
+    required: true
+  traffic:
+    description: SQL file with the queries users send.
+    required: true
+  new-traffic:
+    description: SQL file with the queries the next version of the app sends.
+    default: ""
+  flags:
+    description: More quakebase flags, separated by spaces.
+    default: ""
+  comment:
+    description: Set to false to turn off the pull request comment.
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v7
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: false
+    - uses: actions/cache@v6
+      with:
+        key: quakebase-postgres-16.9.0-${{ runner.os }}-${{ runner.arch }}
+        path: |
+          ~/.cache/quakebase
+          ~/Library/Caches/quakebase
+          ~/AppData/Local/quakebase
+    - shell: bash
+      run: |
+        export QUAKEBASE="$RUNNER_TEMP/quakebase$(go env GOEXE)"
+        go build -C "$GITHUB_ACTION_PATH" -o "$QUAKEBASE" ./cmd/quakebase
+        bash "$GITHUB_ACTION_PATH/action/run.sh"
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        MIGRATION: ${{ inputs.migration }}
+        SETUP: ${{ inputs.setup }}
+        TRAFFIC: ${{ inputs.traffic }}
+        NEW_TRAFFIC: ${{ inputs.new-traffic }}
+        FLAGS: ${{ inputs.flags }}
+        COMMENT: ${{ inputs.comment }}
