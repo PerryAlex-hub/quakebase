@@ -28,6 +28,7 @@ type Config struct {
 	SkipStops   bool
 	Allow       []string
 	Warmup      time.Duration
+	Cooldown    time.Duration
 	MaxFreeze   time.Duration
 	Users       traffic.Options
 	Sandbox     sandbox.Options
@@ -135,6 +136,7 @@ func Run(ctx context.Context, config Config, log io.Writer) (result report.Repor
 	end := time.Now()
 
 	findings, watchErr := watcher.Stop()
+	_ = sleep(ctx, config.Cooldown)
 	results := crowd.Stop()
 	if err := errors.Join(ctx.Err(), watchErr); err != nil {
 		return result, err

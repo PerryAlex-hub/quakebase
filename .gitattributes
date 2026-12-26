@@ -1,2 +1,6 @@
 *.sql text eol=lf
 *.go text eol=lf
+*.html text eol=lf
+*.ts text eol=lf
+*.css text eol=lf
+internal/replay/page.html linguist-generated

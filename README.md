@@ -7,6 +7,8 @@
 
 A small migration can lock a table and freeze a live app. Quakebase runs your migration on a temporary Postgres while simulated users are querying it, then shows which requests got stuck, for how long, and which lock caused it. It also checks whether the migration lost or changed any data, whether the old version of your app still works after it, and what happens if it stops halfway.
 
+![Replay of a migration that locked out all 50 users](docs/replay.png)
+
 It never connects to your real database. It creates its own, uses it and deletes it.
 
 > Status: early development. Flags and output may change.
@@ -48,6 +50,16 @@ view profile   0.7ms          3.5ms            1188       0
 
 Most users stuck behind a table lock at once: 0
 ```
+
+### Watch it happen
+
+Add `--replay` to save a page that plays the test back:
+
+```sh
+quakebase demo --replay replay.html
+```
+
+Open `replay.html` in your browser. You can pause, slow it down and drag through time to see who got stuck behind which lock. It is one file that works offline, so you can send it to a teammate. It contains your query names, table names and error messages, plus example values if data changed.
 
 ### Catch damaged data
 
@@ -178,6 +190,7 @@ This builds the database from your older migrations and `seed.sql`, then tests e
 | `--max-connections` | `100` | Database connection limit |
 | `--transaction` | off | Run the whole migration in one transaction, as some migration tools do |
 | `--allow` | none | A table or `table.column` that is meant to change. Repeat it for more |
+| `--replay` | none | Also save a replay page to this HTML file |
 | `--summary` | none | Also write the report to this file as Markdown |
 | `--new-traffic` | none | Queries the next version of your app sends |
 | `--skip-data` | off | Skip the check for lost or changed data |
@@ -223,7 +236,7 @@ Run `quakebase run --help` for the full list.
 - [x] Stop a migration halfway and check what it leaves behind
 - [ ] Find double actions, such as one payment going through twice
 - [x] GitHub Action that comments on pull requests
-- [ ] Replay page with a timeline
+- [x] Replay page with a timeline
 
 ## Contributing
 

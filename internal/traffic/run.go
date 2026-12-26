@@ -14,6 +14,7 @@ import (
 const AppName = "quakebase_user"
 
 type Result struct {
+	User  int
 	Query string
 	Start time.Time
 	Took  time.Duration
@@ -47,12 +48,13 @@ func Start(ctx context.Context, url string, queries []Query, opts Options) (*Cro
 		}
 	}
 	for i := range c.conns {
-		c.wg.Go(func() { c.results[i] = c.user(ctx, c.conns[i], queries, opts.Pause) })
+		c.wg.Go(func() { c.results[i] = c.user(ctx, i, queries, opts.Pause) })
 	}
 	return c, nil
 }
 
-func (c *Crowd) user(ctx context.Context, conn *pgx.Conn, queries []Query, pause time.Duration) []Result {
+func (c *Crowd) user(ctx context.Context, id int, queries []Query, pause time.Duration) []Result {
+	conn := c.conns[id]
 	var results []Result
 	for {
 		wait := time.Duration(float64(pause) * (0.5 + rand.Float64()))
@@ -70,7 +72,7 @@ func (c *Crowd) user(ctx context.Context, conn *pgx.Conn, queries []Query, pause
 		if ctx.Err() != nil {
 			return results
 		}
-		results = append(results, Result{Query: query.Name, Start: start, Took: time.Since(start), Err: err})
+		results = append(results, Result{User: id, Query: query.Name, Start: start, Took: time.Since(start), Err: err})
 		if conn.IsClosed() {
 			return results
 		}

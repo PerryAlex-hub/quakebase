@@ -81,6 +81,10 @@ func Build(in Input) Report {
 }
 
 func (r Report) Problems() []string {
+	return slices.Concat(r.TrafficProblems(), r.DataProblems(), r.Compat.Problems(), r.Stops.Problems)
+}
+
+func (r Report) TrafficProblems() []string {
 	var problems []string
 	if r.MigrationErr != nil {
 		problems = append(problems, fmt.Sprintf("The migration failed: %v", r.MigrationErr))
@@ -90,31 +94,35 @@ func (r Report) Problems() []string {
 			problems = append(problems, fmt.Sprintf("%q failed %d times. First error: %v", row.Query, row.Failed, row.FirstError))
 		}
 		if row.Slowest > r.MaxFreeze {
-			problems = append(problems, fmt.Sprintf("%q took up to %s. Your limit is %s.", row.Query, show(row.Slowest), show(r.MaxFreeze)))
+			problems = append(problems, fmt.Sprintf("%q took up to %s. Your limit is %s.", row.Query, Show(row.Slowest), Show(r.MaxFreeze)))
 		}
 	}
+	return problems
+}
+
+func (r Report) DataProblems() []string {
+	var problems []string
 	for _, finding := range r.Data.Findings {
 		if !finding.Allowed {
 			problems = append(problems, fmt.Sprintf("%s: %s.", finding.Where, finding.Text))
 		}
 	}
-	problems = append(problems, r.Compat.Problems()...)
-	return append(problems, r.Stops.Problems...)
+	return problems
 }
 
 func (r Report) Write(w io.Writer) {
-	fmt.Fprintf(w, "\nMigration ran for %s with %d users active.\n\n", show(r.End.Sub(r.Start)), r.Users)
+	fmt.Fprintf(w, "\nMigration ran for %s with %d users active.\n\n", Show(r.End.Sub(r.Start)), r.Users)
 
 	table := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
 	fmt.Fprintln(table, "QUERY\tNORMAL (P95)\tSLOWEST DURING\tREQUESTS\tFAILED")
 	for _, row := range r.Rows {
-		fmt.Fprintf(table, "%s\t%s\t%s\t%d\t%d\n", row.Query, show(row.BeforeP95), show(row.Slowest), row.Requests, row.Failed)
+		fmt.Fprintf(table, "%s\t%s\t%s\t%d\t%d\n", row.Query, Show(row.BeforeP95), Show(row.Slowest), row.Requests, row.Failed)
 	}
 	table.Flush()
 
 	fmt.Fprintf(w, "\nMost users stuck behind a table lock at once: %d\n", r.Findings.PeakWaiting)
 	for _, lock := range r.Findings.Locks {
-		fmt.Fprintf(w, "The migration held %s on %q, which blocks %s.\n", lock.Mode, lock.Table, blocks(lock.Mode))
+		fmt.Fprintf(w, "The migration held %s on %q, which blocks %s.\n", lock.Mode, lock.Table, Blocks(lock.Mode))
 	}
 
 	r.writeData(w)
@@ -123,7 +131,7 @@ func (r Report) Write(w io.Writer) {
 
 	problems := r.Problems()
 	if len(problems) == 0 {
-		fmt.Fprintf(w, "\nPASS: no problems found. Every request finished within %s.\n", show(r.MaxFreeze))
+		fmt.Fprintf(w, "\nPASS: no problems found. Every request finished within %s.\n", Show(r.MaxFreeze))
 		return
 	}
 	fmt.Fprintln(w, "\nFAIL")
@@ -190,7 +198,7 @@ func verdict(problems []string) string {
 	return "breaks"
 }
 
-func blocks(mode string) string {
+func Blocks(mode string) string {
 	switch mode {
 	case "AccessExclusiveLock":
 		return "all reads and writes"
@@ -208,7 +216,7 @@ func percentile(values []time.Duration, p float64) time.Duration {
 	return sorted[int(math.Ceil(p*float64(len(sorted))))-1]
 }
 
-func show(d time.Duration) string {
+func Show(d time.Duration) string {
 	if d < time.Second {
 		return fmt.Sprintf("%.1fms", float64(d.Microseconds())/1000)
 	}

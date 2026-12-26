@@ -15,6 +15,7 @@ import (
 
 	"github.com/PerryAlex-hub/quakebase/examples"
 	"github.com/PerryAlex-hub/quakebase/internal/quake"
+	"github.com/PerryAlex-hub/quakebase/internal/replay"
 )
 
 const usage = `Quakebase shakes your database change before real users do.
@@ -66,6 +67,16 @@ func execute(ctx context.Context, args []string) (bool, error) {
 				return false, fmt.Errorf("write the summary: %w", err)
 			}
 		}
+		if out.replay != "" {
+			var page bytes.Buffer
+			if err := replay.Write(&page, result, out.name); err != nil {
+				return false, err
+			}
+			if err := os.WriteFile(out.replay, page.Bytes(), 0o644); err != nil {
+				return false, fmt.Errorf("write the replay: %w", err)
+			}
+			fmt.Fprintf(os.Stderr, "\nReplay saved. Open %s in your browser.\n", out.replay)
+		}
 		return len(result.Problems()) == 0, nil
 	case "version", "--version":
 		fmt.Println(version())
@@ -80,6 +91,7 @@ func execute(ctx context.Context, args []string) (bool, error) {
 type output struct {
 	name    string
 	summary string
+	replay  string
 }
 
 func parseFlags(command string, args []string) (output, quake.Config, error) {
@@ -105,6 +117,7 @@ func parseFlags(command string, args []string) (output, quake.Config, error) {
 		flags.StringVar(&newTraffic, "new-traffic", "", "optional SQL file with the queries the next version of the app sends")
 	}
 	flags.StringVar(&out.summary, "summary", "", "also write the report to this file as Markdown")
+	flags.StringVar(&out.replay, "replay", "", "also save a replay page to this HTML file")
 	flags.IntVar(&config.Users.Users, "users", 50, "users sending queries at the same time")
 	flags.DurationVar(&config.Users.Pause, "pause", 50*time.Millisecond, "average pause between a user's queries")
 	flags.DurationVar(&config.Users.Timeout, "timeout", 5*time.Second, "how long a user waits before giving up")
@@ -127,6 +140,9 @@ func parseFlags(command string, args []string) (output, quake.Config, error) {
 	}
 	if flags.NArg() > 0 {
 		return out, config, fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+	if out.replay != "" {
+		config.Cooldown = time.Second
 	}
 
 	if command == "demo" {

@@ -29,7 +29,11 @@ WHERE a.application_name = $1 AND l.granted AND c.relkind IN ('r', 'p')
 type Lock struct {
 	Table string
 	Mode  string
+	First time.Time
+	Last  time.Time
 }
+
+type lockKey struct{ Table, Mode string }
 
 type Findings struct {
 	PeakWaiting int
@@ -60,7 +64,7 @@ func (w *Watcher) loop(ctx context.Context) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
-	seen := map[Lock]bool{}
+	seen := map[lockKey]int{}
 	for {
 		if err := w.look(ctx, seen); err != nil {
 			if ctx.Err() == nil {
@@ -76,7 +80,7 @@ func (w *Watcher) loop(ctx context.Context) {
 	}
 }
 
-func (w *Watcher) look(ctx context.Context, seen map[Lock]bool) error {
+func (w *Watcher) look(ctx context.Context, seen map[lockKey]int) error {
 	var waiting int
 	if err := w.conn.QueryRow(ctx, waitingSQL, traffic.AppName).Scan(&waiting); err != nil {
 		return err
@@ -87,15 +91,19 @@ func (w *Watcher) look(ctx context.Context, seen map[Lock]bool) error {
 	if err != nil {
 		return err
 	}
-	locks, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Lock])
+	locks, err := pgx.CollectRows(rows, pgx.RowToStructByPos[lockKey])
 	if err != nil {
 		return err
 	}
-	for _, lock := range locks {
-		if !seen[lock] {
-			seen[lock] = true
-			w.findings.Locks = append(w.findings.Locks, lock)
+	now := time.Now()
+	for _, key := range locks {
+		at, ok := seen[key]
+		if !ok {
+			at = len(w.findings.Locks)
+			seen[key] = at
+			w.findings.Locks = append(w.findings.Locks, Lock{Table: key.Table, Mode: key.Mode, First: now})
 		}
+		w.findings.Locks[at].Last = now
 	}
 	return nil
 }
