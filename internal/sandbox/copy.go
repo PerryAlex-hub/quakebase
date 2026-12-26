@@ -6,11 +6,12 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5"
 )
 
-const copyName = "quakebase_copy"
+var copies atomic.Int64
 
 func WithCopy(ctx context.Context, databaseURL string, use func(copyURL string) error) (err error) {
 	source, err := url.Parse(databaseURL)
@@ -23,6 +24,7 @@ func WithCopy(ctx context.Context, databaseURL string, use func(copyURL string) 
 	}
 	defer admin.Close(context.WithoutCancel(ctx))
 
+	copyName := fmt.Sprintf("quakebase_copy_%d", copies.Add(1))
 	original := strings.TrimPrefix(source.Path, "/")
 	// Postgres refuses to copy a database while anything is connected to it.
 	if _, err := admin.Exec(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1", original); err != nil {

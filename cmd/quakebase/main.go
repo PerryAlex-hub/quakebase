@@ -10,12 +10,15 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/PerryAlex-hub/quakebase/examples"
+	"github.com/PerryAlex-hub/quakebase/internal/double"
 	"github.com/PerryAlex-hub/quakebase/internal/quake"
 	"github.com/PerryAlex-hub/quakebase/internal/replay"
+	"github.com/PerryAlex-hub/quakebase/internal/sandbox"
 )
 
 const usage = `Quakebase shakes your database change before real users do.
@@ -23,6 +26,8 @@ const usage = `Quakebase shakes your database change before real users do.
 Usage:
   quakebase demo [--safe | --lossy | --rename | --halfway] [flags]
   quakebase run --setup schema.sql --migration change.sql --traffic traffic.sql [flags]
+  quakebase double --setup schema.sql --action pay.sql [flags]
+  quakebase double demo [--safe]
   quakebase version
 
 Run "quakebase run --help" to see every flag.
@@ -78,6 +83,17 @@ func execute(ctx context.Context, args []string) (bool, error) {
 			fmt.Fprintf(os.Stderr, "\nReplay saved. Open %s in your browser.\n", out.replay)
 		}
 		return len(result.Problems()) == 0, nil
+	case "double":
+		config, err := parseDouble(args[1:])
+		if err != nil {
+			return false, err
+		}
+		result, err := double.Run(ctx, config, os.Stderr)
+		if err != nil {
+			return false, err
+		}
+		result.Write(os.Stdout)
+		return result.Passed(), nil
 	case "version", "--version":
 		fmt.Println(version())
 		return true, nil
@@ -131,10 +147,7 @@ func parseFlags(command string, args []string) (output, quake.Config, error) {
 		config.Allow = append(config.Allow, value)
 		return nil
 	})
-	flags.IntVar(&config.Sandbox.MaxConnections, "max-connections", 100, "database connection limit")
-	flags.BoolVar(&config.Sandbox.Docker, "docker", false, "run the temporary Postgres in Docker")
-	flags.StringVar(&config.Sandbox.CPUs, "cpus", "", "CPU limit, such as 0.5 (needs --docker)")
-	flags.StringVar(&config.Sandbox.Memory, "memory", "", "memory limit, such as 512m (needs --docker)")
+	sandboxFlags(flags, &config.Sandbox)
 	if err := flags.Parse(args); err != nil {
 		return out, config, err
 	}
@@ -171,16 +184,9 @@ func parseFlags(command string, args []string) (output, quake.Config, error) {
 	}
 
 	out.name = filepath.Base(change)
-	if len(setup) == 0 {
-		return out, config, errors.New("--setup is required")
-	}
 	var err error
-	for _, path := range setup {
-		sql, err := readFile("setup", path)
-		if err != nil {
-			return out, config, err
-		}
-		config.Setup += sql + "\n;\n"
+	if config.Setup, err = readSetup(setup); err != nil {
+		return out, config, err
 	}
 	if config.Migration, err = readFile("migration", change); err != nil {
 		return out, config, err
@@ -192,6 +198,74 @@ func parseFlags(command string, args []string) (output, quake.Config, error) {
 		config.NewTraffic, err = readFile("new-traffic", newTraffic)
 	}
 	return out, config, err
+}
+
+func parseDouble(args []string) (double.Config, error) {
+	var config double.Config
+	var setup []string
+	var action string
+	var safe bool
+
+	demo := len(args) > 0 && args[0] == "demo"
+	flags := flag.NewFlagSet("quakebase double", flag.ContinueOnError)
+	if demo {
+		args = args[1:]
+		flags.BoolVar(&safe, "safe", false, "run the safe version of the demo payment")
+	} else {
+		flags.Func("setup", "SQL file that creates tables and fake data (repeatable, runs in order)", func(path string) error {
+			setup = append(setup, path)
+			return nil
+		})
+		flags.StringVar(&action, "action", "", "SQL file with the steps of one action, such as a payment")
+	}
+	flags.Func("allow", "table or table.column that may change twice (repeatable)", func(value string) error {
+		config.Allow = append(config.Allow, value)
+		return nil
+	})
+	flags.IntVar(&config.MaxOrders, "max-orders", 150, "most step orders to try for two taps at the same moment")
+	sandboxFlags(flags, &config.Sandbox)
+	if err := flags.Parse(args); err != nil {
+		return config, err
+	}
+	if flags.NArg() > 0 {
+		return config, fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+	if demo {
+		config.Setup, config.Action = examples.DoubleSchema, examples.DoublePay
+		if safe {
+			config.Action = examples.DoubleSafePay
+		}
+		return config, nil
+	}
+
+	var err error
+	if config.Setup, err = readSetup(setup); err != nil {
+		return config, err
+	}
+	config.Action, err = readFile("action", action)
+	return config, err
+}
+
+func sandboxFlags(flags *flag.FlagSet, options *sandbox.Options) {
+	flags.IntVar(&options.MaxConnections, "max-connections", 100, "database connection limit")
+	flags.BoolVar(&options.Docker, "docker", false, "run the temporary Postgres in Docker")
+	flags.StringVar(&options.CPUs, "cpus", "", "CPU limit, such as 0.5 (needs --docker)")
+	flags.StringVar(&options.Memory, "memory", "", "memory limit, such as 512m (needs --docker)")
+}
+
+func readSetup(paths []string) (string, error) {
+	if len(paths) == 0 {
+		return "", errors.New("--setup is required")
+	}
+	var all strings.Builder
+	for _, path := range paths {
+		sql, err := readFile("setup", path)
+		if err != nil {
+			return "", err
+		}
+		all.WriteString(sql + "\n;\n")
+	}
+	return all.String(), nil
 }
 
 func readFile(name, path string) (string, error) {
