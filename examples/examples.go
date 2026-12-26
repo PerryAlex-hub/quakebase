@@ -13,3 +13,6 @@ var Dangerous string
 
 //go:embed safe.sql
 var Safe string
+
+//go:embed lossy.sql
+var Lossy string

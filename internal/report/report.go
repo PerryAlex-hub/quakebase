@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/PerryAlex-hub/quakebase/internal/datacheck"
 	"github.com/PerryAlex-hub/quakebase/internal/traffic"
 	"github.com/PerryAlex-hub/quakebase/internal/watch"
 )
@@ -16,6 +17,7 @@ import (
 type Input struct {
 	Results      []traffic.Result
 	Findings     watch.Findings
+	Data         datacheck.Result
 	Start        time.Time
 	End          time.Time
 	MigrationErr error
@@ -86,6 +88,11 @@ func (r Report) Problems() []string {
 			problems = append(problems, fmt.Sprintf("%q took up to %s. Your limit is %s.", row.Query, show(row.Slowest), show(r.MaxFreeze)))
 		}
 	}
+	for _, finding := range r.Data.Findings {
+		if !finding.Allowed {
+			problems = append(problems, fmt.Sprintf("%s: %s.", finding.Where, finding.Text))
+		}
+	}
 	return problems
 }
 
@@ -104,14 +111,30 @@ func (r Report) Write(w io.Writer) {
 		fmt.Fprintf(w, "The migration held %s on %q, which blocks %s.\n", lock.Mode, lock.Table, blocks(lock.Mode))
 	}
 
+	r.writeData(w)
+
 	problems := r.Problems()
 	if len(problems) == 0 {
-		fmt.Fprintf(w, "\nPASS: no request failed or waited longer than %s.\n", show(r.MaxFreeze))
+		fmt.Fprintf(w, "\nPASS: no problems found. Every request finished within %s.\n", show(r.MaxFreeze))
 		return
 	}
 	fmt.Fprintln(w, "\nFAIL")
 	for _, problem := range problems {
 		fmt.Fprintln(w, "  -", problem)
+	}
+}
+
+func (r Report) writeData(w io.Writer) {
+	if r.Data.Ran {
+		fmt.Fprintf(w, "\nData check: compared %d rows (tables: %d).\n", r.Data.Rows, r.Data.Tables)
+	}
+	for _, finding := range r.Data.Findings {
+		if finding.Allowed {
+			fmt.Fprintf(w, "Allowed: %s: %s.\n", finding.Where, finding.Text)
+		}
+	}
+	for _, note := range r.Data.Notes {
+		fmt.Fprintln(w, "Note:", note)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/PerryAlex-hub/quakebase/internal/datacheck"
 	"github.com/PerryAlex-hub/quakebase/internal/migration"
 	"github.com/PerryAlex-hub/quakebase/internal/report"
 	"github.com/PerryAlex-hub/quakebase/internal/sandbox"
@@ -21,6 +22,8 @@ type Config struct {
 	Migration   string
 	Traffic     string
 	Transaction bool
+	SkipData    bool
+	Allow       []string
 	Warmup      time.Duration
 	MaxFreeze   time.Duration
 	Users       traffic.Options
@@ -69,6 +72,14 @@ func Run(ctx context.Context, config Config, log io.Writer) (result report.Repor
 		return result, fmt.Errorf("setup: %w", err)
 	}
 
+	var data datacheck.Result
+	if !config.SkipData {
+		fmt.Fprintln(log, "Checking for lost or changed data on a quiet copy...")
+		if data, err = datacheck.Run(ctx, box.URL(), config.Migration, config.Transaction, config.Allow); err != nil {
+			return result, fmt.Errorf("data check: %w", err)
+		}
+	}
+
 	fmt.Fprintf(log, "Sending traffic from %d users...\n", config.Users.Users)
 	crowd, err := traffic.Start(ctx, box.URL(), queries, config.Users)
 	if err != nil {
@@ -99,6 +110,7 @@ func Run(ctx context.Context, config Config, log io.Writer) (result report.Repor
 	return report.Build(report.Input{
 		Results:      results,
 		Findings:     findings,
+		Data:         data,
 		Start:        start,
 		End:          end,
 		MigrationErr: migrationErr,
