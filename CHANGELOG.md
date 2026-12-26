@@ -9,6 +9,7 @@ This project follows [Semantic Versioning](https://semver.org).
 - `quakebase demo` and `quakebase run`, which run a migration under simulated traffic.
 - Report of slow requests, failed requests and table locks, with exit codes for CI.
 - Check for lost rows, lost columns and changed values, with `--allow` for changes you expect.
+- Check that old and new versions of an app work with the change, with advice on what to release first.
 - Temporary Postgres that needs no Docker, and an optional Docker mode with CPU and memory limits.
 
 [0.1.0]: https://github.com/PerryAlex-hub/quakebase/releases/tag/v0.1.0

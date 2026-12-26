@@ -21,6 +21,13 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - uses: actions/cache@v6
+        with:
+          key: postgres-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          path: |
+            ~/.cache/quakebase
+            ~/Library/Caches/quakebase
+            ~/AppData/Local/quakebase
       - run: go vet ./...
       - run: go test ./...
 

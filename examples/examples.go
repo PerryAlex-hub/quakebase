@@ -16,3 +16,9 @@ var Safe string
 
 //go:embed lossy.sql
 var Lossy string
+
+//go:embed rename.sql
+var Rename string
+
+//go:embed new-traffic.sql
+var NewTraffic string

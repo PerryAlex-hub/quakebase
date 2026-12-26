@@ -18,7 +18,7 @@ import (
 const usage = `Quakebase shakes your database change before real users do.
 
 Usage:
-  quakebase demo [--safe | --lossy] [flags]
+  quakebase demo [--safe | --lossy | --rename] [flags]
   quakebase run --setup schema.sql --migration change.sql --traffic traffic.sql [flags]
   quakebase version
 
@@ -70,17 +70,19 @@ func execute(ctx context.Context, args []string) (bool, error) {
 
 func parseFlags(command string, args []string) (quake.Config, error) {
 	var config quake.Config
-	var setup, change, traffic string
-	var safe, lossy bool
+	var setup, change, traffic, newTraffic string
+	var safe, lossy, rename bool
 
 	flags := flag.NewFlagSet("quakebase "+command, flag.ContinueOnError)
 	if command == "demo" {
 		flags.BoolVar(&safe, "safe", false, "run the safe version of the demo migration")
 		flags.BoolVar(&lossy, "lossy", false, "run a demo migration that damages data")
+		flags.BoolVar(&rename, "rename", false, "run a demo migration that breaks the old app")
 	} else {
 		flags.StringVar(&setup, "setup", "", "SQL file that creates tables and fake data")
 		flags.StringVar(&change, "migration", "", "SQL file with the change to test")
 		flags.StringVar(&traffic, "traffic", "", "SQL file with the queries users send")
+		flags.StringVar(&newTraffic, "new-traffic", "", "optional SQL file with the queries the next version of the app sends")
 	}
 	flags.IntVar(&config.Users.Users, "users", 50, "users sending queries at the same time")
 	flags.DurationVar(&config.Users.Pause, "pause", 50*time.Millisecond, "average pause between a user's queries")
@@ -89,6 +91,7 @@ func parseFlags(command string, args []string) (quake.Config, error) {
 	flags.DurationVar(&config.MaxFreeze, "max-freeze", 500*time.Millisecond, "longest acceptable request during the migration")
 	flags.BoolVar(&config.Transaction, "transaction", false, "run the whole migration in one transaction")
 	flags.BoolVar(&config.SkipData, "skip-data", false, "skip the check for lost or changed data")
+	flags.BoolVar(&config.SkipCompat, "skip-versions", false, "skip the check for old and new app versions")
 	flags.Func("allow", "table or table.column that is meant to change (repeatable)", func(value string) error {
 		config.Allow = append(config.Allow, value)
 		return nil
@@ -107,12 +110,14 @@ func parseFlags(command string, args []string) (quake.Config, error) {
 	if command == "demo" {
 		config.Setup, config.Traffic, config.Migration = examples.Schema, examples.Traffic, examples.Dangerous
 		switch {
-		case safe && lossy:
-			return config, errors.New("choose --safe or --lossy, not both")
+		case safe && lossy || safe && rename || lossy && rename:
+			return config, errors.New("choose one of --safe, --lossy and --rename")
 		case safe:
 			config.Migration = examples.Safe
 		case lossy:
 			config.Migration = examples.Lossy
+		case rename:
+			config.Migration, config.NewTraffic = examples.Rename, examples.NewTraffic
 		}
 		return config, nil
 	}
@@ -124,7 +129,12 @@ func parseFlags(command string, args []string) (quake.Config, error) {
 	if config.Migration, err = readFile("migration", change); err != nil {
 		return config, err
 	}
-	config.Traffic, err = readFile("traffic", traffic)
+	if config.Traffic, err = readFile("traffic", traffic); err != nil {
+		return config, err
+	}
+	if newTraffic != "" {
+		config.NewTraffic, err = readFile("new-traffic", newTraffic)
+	}
 	return config, err
 }
 
