@@ -5,7 +5,7 @@
 
 **Shake your database change before real users do.**
 
-A small migration can lock a table and freeze a live app. Quakebase runs your migration on a temporary Postgres while simulated users are querying it, then shows which requests got stuck, for how long, and which lock caused it. It also checks whether the migration lost or changed any data.
+A small migration can lock a table and freeze a live app. Quakebase runs your migration on a temporary Postgres while simulated users are querying it, then shows which requests got stuck, for how long, and which lock caused it. It also checks whether the migration lost or changed any data, and whether the old version of your app still works after it.
 
 It never connects to your real database. It creates its own, uses it and deletes it.
 
@@ -66,6 +66,25 @@ FAIL
   - users.country: changed 600000 values, such as "Brazil" to "Brazi".
 ```
 
+### Catch changes that break your app
+
+During a release, the old and new versions of an app often run at the same time. This demo renames a column. It takes milliseconds and nobody gets stuck, but it still breaks things:
+
+```sh
+quakebase demo --rename
+```
+
+```text
+Old app on the new database: breaks
+New app on the old database: breaks
+New app on the new database: works
+Advice: No order is safe. Split the change: add the new part, move the app over, then remove the old part.
+
+FAIL
+  - Old app on the new database: "view profile" fails: column "country" does not exist.
+  - New app on the old database: "view profile" fails: column "location" does not exist.
+```
+
 These are results from one machine. Yours will differ.
 
 ## Test your own migration
@@ -90,6 +109,8 @@ UPDATE users SET last_login = now() WHERE id = 1;
 SELECT * FROM users WHERE id = 1;
 ```
 
+If the next version of your app sends different queries, put them in a second file and add `--new-traffic new.sql`. Quakebase then tells you whether to run the migration or release the app first.
+
 See [`examples`](examples) for the files the demo uses.
 
 ### Useful flags
@@ -102,7 +123,9 @@ See [`examples`](examples) for the files the demo uses.
 | `--max-connections` | `100` | Database connection limit |
 | `--transaction` | off | Run the whole migration in one transaction, as some migration tools do |
 | `--allow` | none | A table or `table.column` that is meant to change. Repeat it for more |
+| `--new-traffic` | none | Queries the next version of your app sends |
 | `--skip-data` | off | Skip the check for lost or changed data |
+| `--skip-versions` | off | Skip the check for old and new app versions |
 | `--docker` | off | Run the temporary Postgres in Docker |
 | `--cpus`, `--memory` | none | Limit the temporary Postgres (needs `--docker`) |
 
@@ -116,17 +139,19 @@ Run `quakebase run --help` for the full list.
 
 1. **Sandbox:** starts a temporary Postgres 16 that only your machine can reach. The first run downloads it from Maven Central and keeps the program (about 75 MB) in your user cache folder. Test data is always deleted.
 2. **Data check:** copies the database, saves every value, runs your change on the quiet copy and compares. It follows renamed tables and columns.
-3. **Traffic:** opens one connection per simulated user, and each user keeps sending random queries from your file.
-4. **Migration:** runs your change in the middle of that traffic.
-5. **Watcher:** checks Postgres about every 50ms for waiting users and the locks held by the migration.
-6. **Report:** compares requests before and during the migration.
+3. **Version check:** runs each query from the old and new app on that copy, before and after the change.
+4. **Traffic:** opens one connection per simulated user, and each user keeps sending random queries from your file.
+5. **Migration:** runs your change in the middle of that traffic.
+6. **Watcher:** checks Postgres about every 50ms for waiting users and the locks held by the migration.
+7. **Report:** compares requests before and during the migration.
 
 ## Limits
 
 - Results are estimates. Your real server has different hardware, data and traffic.
 - A lock held for less than about 50ms can be missed, although slow requests are still counted.
 - The data check compares every row only in tables with a primary key. Other tables only get a row count. Values that were `NULL` before are ignored, so filling them in is fine.
-- Your migration runs twice, on two databases in one Postgres. Commands that affect the whole server, such as `CREATE ROLE`, fail the second time unless you use `--skip-data`.
+- Your migration runs twice, on two databases in one Postgres. Commands that affect the whole server, such as `CREATE ROLE`, fail the second time unless you use both `--skip-data` and `--skip-versions`.
+- The version check runs each query once and only knows the queries in your files.
 - Only Postgres 16 is supported for now.
 - The default sandbox can't run as root. Use a normal user or `--docker`.
 - Only run SQL files you trust. They run with full rights inside the temporary database.
@@ -135,7 +160,7 @@ Run `quakebase run --help` for the full list.
 
 - [x] Run a migration under traffic and report freezes
 - [x] Check for lost or changed data
-- [ ] Run queries from the old version of an app against the new schema
+- [x] Check old and new versions of an app against the change
 - [ ] Stop a migration halfway and check what it leaves behind
 - [ ] Find double actions, such as one payment going through twice
 - [ ] GitHub Action that comments on pull requests

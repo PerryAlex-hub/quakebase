@@ -37,6 +37,7 @@ go test ./...
 | `internal/sandbox` | Starts and deletes the temporary Postgres |
 | `internal/traffic` | Simulates users |
 | `internal/migration` | Splits and runs SQL |
+| `internal/compat` | Checks old and new app versions |
 | `internal/datacheck` | Finds lost or changed data |
 | `internal/watch` | Watches locks |
 | `internal/report` | Works out and prints the result |
