@@ -237,6 +237,7 @@ This builds the database from your older migrations and `seed.sql`, then tests e
 | `--skip-versions` | off | Skip the check for old and new app versions |
 | `--skip-stops` | off | Skip the check for stopping halfway |
 | `--docker` | off | Run the temporary Postgres in Docker |
+| `--image` | `postgres:16-alpine` | Postgres image to use, such as `pgvector/pgvector:pg16` for extensions (needs `--docker`) |
 | `--cpus`, `--memory` | none | Limit the temporary Postgres (needs `--docker`) |
 
 Run `quakebase run --help` for the full list.
@@ -265,7 +266,7 @@ Run `quakebase run --help` for the full list.
 - The halfway check tries the first 10 stopping points. It assumes you would run the whole file again from the start.
 - The version check runs each query once and only knows the queries in your files.
 - The double action check runs only SQL. It can't see code, payment providers or emails between the steps. It tries two taps, and it switches between them only between statements. Generated ids, and values that differ on every run, are not compared.
-- Only Postgres 16 is supported for now.
+- Only Postgres 16 is tested. The default sandbox doesn't include extensions such as pgvector. For those, use `--docker --image` with an image that has them.
 - The default sandbox can't run as root. Use a normal user or `--docker`.
 - Only run SQL files you trust. They run with full rights inside the temporary database.
 
