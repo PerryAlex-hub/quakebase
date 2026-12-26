@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Quakebase replay</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#d9dee2, #16191c);
+  --ink: light-dark(#101214, #eceff1);
+  --soft: light-dark(#454c52, #a9b1b8);
+  --line: light-dark(#b5bdc4, #353b41);
+  --alarm: light-dark(#d81f13, #ff4f42);
+  --pale: light-dark(#e58a82, #a8473f);
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 16px/1.5 "Helvetica Neue", Arial, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+header, main { max-width: 1240px; margin: auto; padding-inline: max(16px, 4vw); }
+header { padding-block: 28px 20px; }
+main { padding-bottom: 56px; }
+p { margin: 0; }
+#name { color: var(--soft); font-weight: 600; overflow-wrap: anywhere; }
+h1 { margin: 4px 0 0; font-size: clamp(30px, 5vw, 50px); line-height: 1.05; letter-spacing: -.02em; text-wrap: balance; }
+h2 { margin: 44px 0 6px; font-size: 24px; line-height: 1.2; }
+canvas { display: block; width: 100%; }
+.panel { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 5fr); gap: 32px; border-top: 3px solid var(--ink); padding-top: 16px; }
+#readout { display: flex; flex-direction: column; font-weight: 600; }
+.big { font-size: clamp(76px, 12vw, 150px); line-height: 1; letter-spacing: -.05em; }
+.big small { font-size: 24px; letter-spacing: 0; color: var(--soft); white-space: nowrap; }
+.alarm #waiting, .alarm #longest { color: var(--alarm); }
+.clock { margin-top: auto; padding-bottom: 20px; }
+#clock { display: block; font-size: 32px; line-height: 1.2; }
+.controls { display: flex; gap: 12px; align-items: center; }
+button, select { height: 44px; font: inherit; font-weight: 600; border: 2px solid var(--ink); border-radius: 4px; }
+button { width: 96px; background: var(--ink); color: var(--paper); cursor: pointer; }
+select { padding-inline: 8px; background: var(--paper); color: var(--ink); }
+:focus-visible { outline: 3px solid var(--alarm); outline-offset: 2px; }
+#seek { flex: 1; height: 44px; margin: 0; accent-color: var(--ink); }
+.key { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 14px 0 0; padding: 0; list-style: none; font-size: 14px; }
+.key li { display: flex; align-items: center; gap: 8px; }
+.key i { width: 13px; height: 13px; border-radius: 50%; background: var(--ink); }
+.key .ring { background: none; border: 2.5px solid var(--alarm); }
+.key .full { background: var(--alarm); }
+.key .cross { background: none; color: var(--alarm); font: 700 24px/11px Arial, sans-serif; }
+#timeline { margin-top: 16px; cursor: ew-resize; touch-action: pan-y; }
+#checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 24px 32px; margin-top: 14px; }
+#checks section { border-top: 3px solid var(--ink); padding-top: 10px; overflow-wrap: anywhere; }
+#checks .failed { border-color: var(--alarm); }
+#checks .skipped { border-color: var(--line); }
+h3 { margin: 0; font-size: 16px; font-weight: 400; }
+.status { font-size: 24px; font-weight: 700; line-height: 1.3; }
+.failed .status { color: var(--alarm); }
+#checks p + p { margin-top: 8px; font-size: 15px; }
+.scroll { overflow-x: auto; }
+table { width: 100%; margin-top: 8px; border-collapse: collapse; }
+th, td { padding: 10px 16px 10px 0; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th:last-child, td:last-child { padding-right: 0; }
+th { color: var(--soft); font-size: 14px; }
+.small { max-width: 70ch; margin-top: 28px; color: var(--soft); font-size: 14px; }
+#tip { position: fixed; z-index: 1; max-width: min(320px, 90vw); padding: 8px 12px; background: var(--ink); color: var(--paper); border-radius: 4px; pointer-events: none; overflow-wrap: anywhere; }
+#tip strong { display: block; font-size: 20px; }
+#tip span { display: block; font-size: 14px; }
+@media (max-width: 640px) {
+  .panel { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .clock { margin-top: 8px; padding: 0; }
+  #clock { display: inline; font-size: 20px; }
+  .controls { flex-wrap: wrap; justify-content: space-between; }
+  #seek { order: -1; flex: 1 0 100%; }
+  th, td { padding-right: 8px; font-size: 13px; white-space: normal; vertical-align: bottom; }
+  th { font-size: 13px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <p id="name"></p>
+  <h1 id="headline"></h1>
+</header>
+<main>
+  <div class="panel">
+    <div id="readout">
+      <p>Users waiting</p>
+      <p class="big"><span id="waiting">0</span> <small id="total"></small></p>
+      <p id="longest"></p>
+      <p class="clock"><span id="clock"></span> <span id="phase"></span></p>
+    </div>
+    <canvas id="stage" role="img" aria-label="Animation of users sending requests to the database"></canvas>
+  </div>
+  <div class="controls">
+    <button id="play" type="button">Play</button>
+    <input id="seek" type="range" step="10" aria-label="Time">
+    <select id="speed" aria-label="Playback speed"></select>
+  </div>
+  <ul class="key">
+    <li><i></i>Working</li>
+    <li><i class="ring"></i>Waiting over 50ms</li>
+    <li><i class="full"></i><span id="limit"></span></li>
+    <li><i class="cross">×</i>Failed</li>
+  </ul>
+  <h2>Every request, one row per user</h2>
+  <p>Long bars are people waiting. Drag across to move through time.</p>
+  <canvas id="timeline" role="img" aria-label="Timeline of every request. The table below has the totals."></canvas>
+  <h2>What was checked</h2>
+  <div id="checks"></div>
+  <h2>Requests during the migration</h2>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>Query</th><th>Normal (p95)</th><th>Slowest</th><th>Requests</th><th>Failed</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  <p class="small">Recorded on a temporary database, so treat times as estimates. Quick requests are drawn slower than they were so you can see them. Locks are checked about every 50ms.</p>
+</main>
+<div id="tip" hidden></div>
+<script id="data" type="application/json">"replay data"</script>
+<script>
+"use strict";
+(() => {
+  // src/canvas.ts
+  function readColors() {
+    const probe = document.createElement("span");
+    document.body.append(probe);
+    const read = (name) => {
+      probe.style.color = `var(--${name})`;
+      return getComputedStyle(probe).color;
+    };
+    const colors = {
+      ink: read("ink"),
+      soft: read("soft"),
+      line: read("line"),
+      alarm: read("alarm"),
+      paper: read("paper"),
+      pale: read("pale")
+    };
+    probe.remove();
+    return colors;
+  }
+  function fit(canvas, height) {
+    const width2 = canvas.clientWidth;
+    const ratio = window.devicePixelRatio || 1;
+    canvas.style.height = `${height}px`;
+    canvas.width = Math.round(width2 * ratio);
+    canvas.height = Math.round(height * ratio);
+    const pen = canvas.getContext("2d");
+    pen.setTransform(ratio, 0, 0, ratio, 0, 0);
+    return { pen, width: width2 };
+  }
+  var font = (size, weight = 400) => `${weight} ${size}px "Helvetica Neue", Arial, system-ui, sans-serif`;
+
+  // src/model.ts
+  var SLOW = 50;
+  var LEG = 25;
+  function prepare(data2) {
+    const users2 = Array.from({ length: data2.users }, () => []);
+    const all = data2.requests.map(([user, query, start, took, error]) => ({
+      user,
+      query: data2.queries[query] ?? "",
+      start,
+      end: start + took,
+      error: data2.errors[error] ?? "",
+      slot: -1
+    })).sort((a, b) => a.start - b.start);
+    const slots = [];
+    for (const request of all) {
+      users2[request.user]?.push(request);
+      if (request.end - request.start <= SLOW) continue;
+      const free = slots.findIndex((busyUntil) => busyUntil <= request.start);
+      request.slot = free < 0 ? slots.length : free;
+      slots[request.slot] = request.end;
+    }
+    return users2;
+  }
+  function lastStarted(requests, time2) {
+    let low = 0;
+    let high = requests.length;
+    while (low < high) {
+      const middle = low + high >> 1;
+      if (requests[middle].start <= time2) low = middle + 1;
+      else high = middle;
+    }
+    return low - 1;
+  }
+  function momentOf(requests, time2, limit) {
+    const index = lastStarted(requests, time2);
+    const request = requests[index];
+    if (!request) return { state: "idle", from: "home", to: "home", progress: 1 };
+    const next = requests[index + 1];
+    const gap = next ? next.start - request.end : LEG * 2;
+    const leg = Math.max(1e-3, Math.min(LEG, gap / 2));
+    const age = time2 - request.start;
+    const move = (state2, from, to, since) => ({
+      state: state2,
+      from,
+      to,
+      progress: Math.min(1, Math.max(0, (time2 - since) / leg)),
+      request
+    });
+    const slow = request.slot >= 0;
+    if (slow && time2 < request.end) {
+      const state2 = age > limit ? "stuck" : age > SLOW ? "waiting" : "moving";
+      return move(state2, "home", "queue", request.start);
+    }
+    const outFrom = slow ? request.end : request.start;
+    if (time2 < outFrom + leg) return move("moving", slow ? "queue" : "home", "table", outFrom);
+    const backFrom = Math.max(outFrom + leg, request.end);
+    const state = request.error && time2 >= request.end ? "failed" : time2 < backFrom + leg ? "moving" : "idle";
+    return move(state, "table", "home", backFrom);
+  }
+  function headline(data2, users2) {
+    const during = users2.map(
+      (requests) => requests.filter((r) => r.end >= 0 && r.start <= data2.migration).reduce((most, r) => Math.max(most, r.end - r.start), 0)
+    );
+    const stuck = during.filter((longest) => longest > data2.limit).length;
+    if (stuck > 0) {
+      return `${stuck} of ${data2.users} users got stuck, for up to ${duration(Math.max(...during))}`;
+    }
+    const sawErrors = users2.filter((requests) => requests.some((r) => r.error !== "" && r.end >= 0)).length;
+    if (sawErrors > 0) return `Nobody got stuck, but ${sawErrors} of ${data2.users} users saw errors`;
+    const problems = data2.checks.some((check) => check.status === "failed");
+    return problems ? "Nobody got stuck, but there are other problems" : "Nobody got stuck";
+  }
+  function duration(ms) {
+    return Math.abs(ms) < 1e3 ? `${Math.round(ms)}ms` : `${(ms / 1e3).toFixed(2)}s`;
+  }
+  function speeds(length) {
+    const options = [0.1, 0.25, 0.5, 1, 2, 5, 10];
+    const wanted = length / 14e3;
+    const start = options.find((speed2) => speed2 >= wanted) ?? 10;
+    return { options, start };
+  }
+  function ticks(from, to, most) {
+    const steps = [10, 50, 100, 200, 500, 1e3, 2e3, 5e3, 1e4, 3e4, 6e4, 3e5, 6e5];
+    const step = steps.find((size) => (to - from) / size <= most) ?? 36e5;
+    const result = [];
+    for (let at = Math.ceil(from / step) * step; at <= to; at += step) result.push(at + 0);
+    return result;
+  }
+
+  // src/stage.ts
+  var TOP = 44;
+  var BOTTOM = 20;
+  function createStage(canvas, data2, users2) {
+    let colors;
+    let pen;
+    let width2 = 0;
+    let height = 0;
+    let gate = 0;
+    let table = 0;
+    let spacing = 0;
+    let perColumn = 1;
+    function resize2(next) {
+      colors = next;
+      height = canvas.clientWidth < 520 ? 280 : 340;
+      ({ pen, width: width2 } = fit(canvas, height));
+      table = width2 - Math.max(84, width2 * 0.17);
+      gate = table - Math.max(18, width2 * 0.04);
+      const room = height - TOP - BOTTOM;
+      spacing = 26;
+      do {
+        spacing *= 0.95;
+        perColumn = Math.max(1, Math.floor(room / spacing));
+      } while (Math.ceil(data2.users / perColumn) * spacing > width2 * 0.27 && spacing > 3);
+    }
+    const cell = (index) => ({
+      x: Math.floor(index / perColumn) * spacing,
+      y: TOP + index % perColumn * spacing + spacing / 2
+    });
+    function place(where, user, request) {
+      const home = cell(user);
+      if (where === "home") return { x: home.x + spacing / 2, y: home.y };
+      if (where === "table") return { x: table - 2, y: home.y };
+      const spot = cell(request?.slot ?? 0);
+      return { x: gate - spot.x - spacing / 2 - 6, y: spot.y };
+    }
+    function label(text, x, align, color = colors.soft) {
+      pen.font = font(14, 600);
+      pen.textAlign = align;
+      pen.fillStyle = color;
+      pen.fillText(text, x, 24);
+    }
+    function drawTable() {
+      const bottom = height - BOTTOM;
+      const depth = 12;
+      const right = width2;
+      pen.fillStyle = colors.ink;
+      pen.fillRect(table, TOP, right - table, bottom - TOP);
+      pen.strokeStyle = colors.paper;
+      pen.lineWidth = 1;
+      pen.globalAlpha = 0.35;
+      for (let y = TOP + depth * 2; y < bottom; y += depth * 2) {
+        pen.beginPath();
+        pen.moveTo(table, y);
+        pen.lineTo(right, y);
+        pen.stroke();
+      }
+      pen.beginPath();
+      pen.moveTo(table + (right - table) * 0.38, TOP);
+      pen.lineTo(table + (right - table) * 0.38, bottom);
+      pen.stroke();
+      pen.globalAlpha = 1;
+    }
+    function drawGate(closed) {
+      const bottom = height - BOTTOM;
+      pen.fillStyle = closed ? colors.alarm : colors.line;
+      pen.fillRect(gate, TOP, closed ? 7 : 2, closed ? bottom - TOP : 14);
+      if (!closed) pen.fillRect(gate, bottom - 14, 2, 14);
+    }
+    function drawUser(user, time2) {
+      const now = momentOf(users2[user], time2, data2.limit);
+      const from = place(now.from, user, now.request);
+      const to = place(now.to, user, now.request);
+      const ease = now.progress * now.progress * (3 - 2 * now.progress);
+      const x = from.x + (to.x - from.x) * ease;
+      const y = from.y + (to.y - from.y) * ease;
+      const size = Math.max(1.5, spacing * 0.3);
+      if (now.state === "failed") {
+        pen.strokeStyle = colors.alarm;
+        pen.lineWidth = 2.5;
+        pen.beginPath();
+        pen.moveTo(x - size, y - size);
+        pen.lineTo(x + size, y + size);
+        pen.moveTo(x + size, y - size);
+        pen.lineTo(x - size, y + size);
+        pen.stroke();
+        return;
+      }
+      pen.beginPath();
+      pen.arc(x, y, size, 0, Math.PI * 2);
+      if (now.state === "waiting") {
+        pen.fillStyle = colors.paper;
+        pen.fill();
+        pen.strokeStyle = colors.alarm;
+        pen.lineWidth = 2.5;
+        pen.stroke();
+        return;
+      }
+      pen.fillStyle = now.state === "stuck" ? colors.alarm : colors.ink;
+      pen.fill();
+    }
+    function draw2(time2) {
+      const lock = data2.locks.find((held) => time2 >= held.from && time2 <= held.to);
+      pen.clearRect(0, 0, width2, height);
+      label("Users", 0, "left");
+      label(lock ? `"${lock.table}" table` : "Database", width2, "right");
+      if (lock) label("Locked", gate - 6, "right", colors.alarm);
+      drawTable();
+      drawGate(lock !== void 0);
+      for (let user = 0; user < users2.length; user++) drawUser(user, time2);
+    }
+    return { resize: resize2, draw: draw2 };
+  }
+
+  // src/timeline.ts
+  var AXIS = 24;
+  var STRIP = 30;
+  function createTimeline(canvas, data2, users2) {
+    let colors;
+    let pen;
+    let width2 = 0;
+    let height = 0;
+    const picture = document.createElement("canvas");
+    const lane = Math.max(1, Math.min(6, 300 / data2.users));
+    const strips = [
+      { text: "Migration", from: 0, to: data2.migration, alarm: false },
+      ...data2.locks.map((lock) => ({ text: `${lock.mode} on ${lock.table}`, from: lock.from, to: lock.to, alarm: true }))
+    ];
+    const lanesTop = AXIS + strips.length * STRIP + 8;
+    const toX = (time2) => (time2 - data2.from) / (data2.to - data2.from) * width2;
+    const toTime = (x) => data2.from + Math.min(width2, Math.max(0, x)) / width2 * (data2.to - data2.from);
+    function resize2(next) {
+      colors = next;
+      height = lanesTop + lane * data2.users + 2;
+      ({ pen, width: width2 } = fit(canvas, height));
+      paint();
+      picture.width = canvas.width;
+      picture.height = canvas.height;
+      picture.getContext("2d").drawImage(canvas, 0, 0);
+    }
+    function paint() {
+      pen.clearRect(0, 0, width2, height);
+      pen.font = font(13);
+      for (const tick of ticks(data2.from, data2.to, width2 / 80)) {
+        const x = toX(tick);
+        pen.fillStyle = colors.line;
+        pen.fillRect(x, AXIS, 1, height - AXIS);
+        pen.fillStyle = colors.soft;
+        const text = `${tick / 1e3}s`;
+        const half = pen.measureText(text).width / 2;
+        pen.textAlign = "center";
+        pen.fillText(text, Math.min(width2 - half, Math.max(half, x)), 15);
+      }
+      strips.forEach((strip, index) => {
+        const y = AXIS + index * STRIP + 4;
+        const x = toX(strip.from);
+        const size = Math.max(3, toX(strip.to) - x);
+        pen.fillStyle = strip.alarm ? colors.alarm : colors.ink;
+        pen.fillRect(x, y, size, STRIP - 8);
+        pen.font = font(13, 600);
+        pen.textAlign = "left";
+        const text = pen.measureText(strip.text).width;
+        const inside = text + 16 < size;
+        const after = x + size + 6;
+        const outside = after + text < width2 ? after : x - text - 6;
+        pen.fillStyle = inside ? strip.alarm ? "#fff" : colors.paper : colors.ink;
+        pen.fillText(strip.text, inside ? x + 8 : outside, y + 16);
+      });
+      users2.forEach((requests, user) => {
+        const y = lanesTop + user * lane;
+        const thick = Math.max(1, lane - 1);
+        for (const request of requests) {
+          const took = request.end - request.start;
+          const alarming = request.error !== "" || took > data2.limit;
+          pen.fillStyle = alarming ? colors.alarm : took > SLOW ? colors.pale : colors.ink;
+          const x = toX(request.start);
+          pen.fillRect(x, y, Math.max(1.5, toX(request.end) - x), thick);
+        }
+      });
+    }
+    function draw2(time2) {
+      const x = toX(time2);
+      pen.clearRect(0, 0, width2, height);
+      pen.drawImage(picture, 0, 0, width2, height);
+      pen.globalAlpha = 0.72;
+      pen.fillStyle = colors.paper;
+      pen.fillRect(x, AXIS, width2 - x, height - AXIS);
+      pen.globalAlpha = 1;
+      pen.fillStyle = colors.ink;
+      pen.fillRect(Math.min(width2 - 2, Math.max(0, x - 1)), AXIS - 4, 2, height);
+    }
+    function find(x, y) {
+      const requests = users2[Math.floor((y - lanesTop) / lane)];
+      if (y < lanesTop || !requests) return;
+      const time2 = toTime(x);
+      const reach = toTime(x + 12) - time2;
+      const at = lastStarted(requests, time2);
+      const away = (r) => Math.max(r.start - time2, time2 - r.end, 0);
+      return [requests[at], requests[at + 1]].filter((r) => r !== void 0 && away(r) <= reach).sort((a, b) => away(a) - away(b))[0];
+    }
+    return { resize: resize2, draw: draw2, find, toTime };
+  }
+
+  // src/main.ts
+  var get = (id) => document.getElementById(id);
+  function add(parent, tag, text = "", className = "") {
+    const element = document.createElement(tag);
+    element.textContent = text;
+    element.className = className;
+    parent.append(element);
+    return element;
+  }
+  var data = JSON.parse(get("data").textContent);
+  var users = prepare(data);
+  var stage = createStage(get("stage"), data, users);
+  var timeline = createTimeline(get("timeline"), data, users);
+  var play = get("play");
+  var seek = get("seek");
+  var speed = get("speed");
+  var tip = get("tip");
+  var time = data.from;
+  var playing = false;
+  var last = 0;
+  function showText() {
+    get("name").textContent = data.name;
+    get("headline").textContent = headline(data, users);
+    get("total").textContent = `of ${data.users}`;
+    get("limit").textContent = `Over your ${duration(data.limit)} limit`;
+    const choices = speeds(data.to - data.from);
+    for (const option of choices.options) {
+      add(speed, "option", option === 1 ? "Real speed" : option < 1 ? `${1 / option}x slower` : `${option}x faster`).value = String(option);
+    }
+    speed.value = String(choices.start);
+    seek.min = String(data.from);
+    seek.max = String(data.to);
+    const words = { passed: "Passed", failed: "Problem", skipped: "Not checked" };
+    for (const check of data.checks) {
+      const box = add(get("checks"), "section", "", check.status);
+      add(box, "h3", check.name);
+      add(box, "p", words[check.status], "status");
+      for (const line of check.lines) add(box, "p", line);
+    }
+    for (const row of data.rows) {
+      const line = add(get("rows"), "tr");
+      for (const value of [row.query, row.normal, row.slowest, row.requests, row.failed]) add(line, "td", String(value));
+    }
+  }
+  function draw() {
+    let waiting = 0;
+    let longest = 0;
+    for (const requests of users) {
+      const { state, request } = momentOf(requests, time, data.limit);
+      if (request && (state === "waiting" || state === "stuck")) {
+        waiting++;
+        longest = Math.max(longest, time - request.start);
+      }
+    }
+    const phase = time < 0 ? "Before the migration" : time <= data.migration ? "Migration running" : "After the migration";
+    get("waiting").textContent = String(waiting);
+    get("readout").classList.toggle("alarm", longest > data.limit);
+    get("longest").textContent = waiting > 0 ? `Longest wait so far: ${duration(longest)}` : "Nobody is waiting";
+    get("phase").textContent = phase;
+    get("clock").textContent = `${(time / 1e3).toFixed(2)}s`;
+    seek.value = String(time);
+    seek.setAttribute("aria-valuetext", `${(time / 1e3).toFixed(2)} seconds, ${phase}, ${waiting} waiting`);
+    stage.draw(time);
+    timeline.draw(time);
+  }
+  function setPlaying(on) {
+    if (on && time >= data.to) time = data.from;
+    playing = on;
+    play.textContent = on ? "Pause" : "Play";
+    last = performance.now();
+    if (on) requestAnimationFrame(frame);
+  }
+  function frame(now) {
+    if (!playing) return;
+    time = Math.min(data.to, time + Math.max(0, now - last) * Number(speed.value));
+    last = now;
+    draw();
+    if (time >= data.to) setPlaying(false);
+    else requestAnimationFrame(frame);
+  }
+  function goTo(next) {
+    setPlaying(false);
+    time = next;
+    draw();
+  }
+  function resize() {
+    const colors = readColors();
+    stage.resize(colors);
+    timeline.resize(colors);
+    draw();
+  }
+  function showTip(event) {
+    const request = timeline.find(event.offsetX, event.offsetY);
+    tip.hidden = !request;
+    if (!request) return;
+    tip.replaceChildren();
+    add(tip, "strong", duration(request.end - request.start));
+    add(tip, "span", `${request.query}, user ${request.user + 1}`);
+    add(tip, "span", `Started at ${(request.start / 1e3).toFixed(2)}s`);
+    if (request.error) add(tip, "span", request.error);
+    tip.style.left = `${Math.max(8, Math.min(event.clientX + 14, innerWidth - tip.offsetWidth - 8))}px`;
+    tip.style.top = `${Math.max(8, event.clientY - tip.offsetHeight - 14)}px`;
+  }
+  var chart = get("timeline");
+  play.addEventListener("click", () => setPlaying(!playing));
+  seek.addEventListener("input", () => goTo(Number(seek.value)));
+  chart.addEventListener("pointerdown", (event) => goTo(timeline.toTime(event.offsetX)));
+  chart.addEventListener("pointermove", (event) => {
+    if (event.buttons > 0) goTo(timeline.toTime(event.offsetX));
+    showTip(event);
+  });
+  chart.addEventListener("pointerleave", () => tip.hidden = true);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", resize);
+  showText();
+  resize();
+  var width = innerWidth;
+  addEventListener("resize", () => {
+    if (width === innerWidth) return;
+    width = innerWidth;
+    resize();
+  });
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) setPlaying(true);
+})();
+</script>
+</body>
+</html>

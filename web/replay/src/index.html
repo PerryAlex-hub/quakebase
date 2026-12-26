@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Quakebase replay</title>
+<style>
+/* style */
+</style>
+</head>
+<body>
+<header>
+  <p id="name"></p>
+  <h1 id="headline"></h1>
+</header>
+<main>
+  <div class="panel">
+    <div id="readout">
+      <p>Users waiting</p>
+      <p class="big"><span id="waiting">0</span> <small id="total"></small></p>
+      <p id="longest"></p>
+      <p class="clock"><span id="clock"></span> <span id="phase"></span></p>
+    </div>
+    <canvas id="stage" role="img" aria-label="Animation of users sending requests to the database"></canvas>
+  </div>
+  <div class="controls">
+    <button id="play" type="button">Play</button>
+    <input id="seek" type="range" step="10" aria-label="Time">
+    <select id="speed" aria-label="Playback speed"></select>
+  </div>
+  <ul class="key">
+    <li><i></i>Working</li>
+    <li><i class="ring"></i>Waiting over 50ms</li>
+    <li><i class="full"></i><span id="limit"></span></li>
+    <li><i class="cross">×</i>Failed</li>
+  </ul>
+  <h2>Every request, one row per user</h2>
+  <p>Long bars are people waiting. Drag across to move through time.</p>
+  <canvas id="timeline" role="img" aria-label="Timeline of every request. The table below has the totals."></canvas>
+  <h2>What was checked</h2>
+  <div id="checks"></div>
+  <h2>Requests during the migration</h2>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>Query</th><th>Normal (p95)</th><th>Slowest</th><th>Requests</th><th>Failed</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  <p class="small">Recorded on a temporary database, so treat times as estimates. Quick requests are drawn slower than they were so you can see them. Locks are checked about every 50ms.</p>
+</main>
+<div id="tip" hidden></div>
+<script id="data" type="application/json">"replay data"</script>
+<script>
+/* script */
+</script>
+</body>
+</html>
