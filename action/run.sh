@@ -85,6 +85,7 @@ while read -r file; do
   if [ -f "$work/summary.md" ]; then
     cat "$work/summary.md" >>"$body"
   else
+    # shellcheck disable=SC2016
     printf '### ⚠️ Quakebase could not test `%s`\n\nThe job log has the reason.\n' "${file//\`/}" >>"$body"
   fi
   printf '\n' >>"$body"
