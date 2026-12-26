@@ -25,3 +25,12 @@ var NewTraffic string
 
 //go:embed halfway.sql
 var Halfway string
+
+//go:embed double/schema.sql
+var DoubleSchema string
+
+//go:embed double/pay.sql
+var DoublePay string
+
+//go:embed double/safe-pay.sql
+var DoubleSafePay string
