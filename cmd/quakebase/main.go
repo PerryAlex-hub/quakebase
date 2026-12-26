@@ -18,7 +18,7 @@ import (
 const usage = `Quakebase shakes your database change before real users do.
 
 Usage:
-  quakebase demo [--safe] [flags]
+  quakebase demo [--safe | --lossy] [flags]
   quakebase run --setup schema.sql --migration change.sql --traffic traffic.sql [flags]
   quakebase version
 
@@ -71,11 +71,12 @@ func execute(ctx context.Context, args []string) (bool, error) {
 func parseFlags(command string, args []string) (quake.Config, error) {
 	var config quake.Config
 	var setup, change, traffic string
-	var safe bool
+	var safe, lossy bool
 
 	flags := flag.NewFlagSet("quakebase "+command, flag.ContinueOnError)
 	if command == "demo" {
 		flags.BoolVar(&safe, "safe", false, "run the safe version of the demo migration")
+		flags.BoolVar(&lossy, "lossy", false, "run a demo migration that damages data")
 	} else {
 		flags.StringVar(&setup, "setup", "", "SQL file that creates tables and fake data")
 		flags.StringVar(&change, "migration", "", "SQL file with the change to test")
@@ -87,6 +88,11 @@ func parseFlags(command string, args []string) (quake.Config, error) {
 	flags.DurationVar(&config.Warmup, "warmup", 3*time.Second, "normal traffic before the migration")
 	flags.DurationVar(&config.MaxFreeze, "max-freeze", 500*time.Millisecond, "longest acceptable request during the migration")
 	flags.BoolVar(&config.Transaction, "transaction", false, "run the whole migration in one transaction")
+	flags.BoolVar(&config.SkipData, "skip-data", false, "skip the check for lost or changed data")
+	flags.Func("allow", "table or table.column that is meant to change (repeatable)", func(value string) error {
+		config.Allow = append(config.Allow, value)
+		return nil
+	})
 	flags.IntVar(&config.Sandbox.MaxConnections, "max-connections", 100, "database connection limit")
 	flags.BoolVar(&config.Sandbox.Docker, "docker", false, "run the temporary Postgres in Docker")
 	flags.StringVar(&config.Sandbox.CPUs, "cpus", "", "CPU limit, such as 0.5 (needs --docker)")
@@ -100,8 +106,13 @@ func parseFlags(command string, args []string) (quake.Config, error) {
 
 	if command == "demo" {
 		config.Setup, config.Traffic, config.Migration = examples.Schema, examples.Traffic, examples.Dangerous
-		if safe {
+		switch {
+		case safe && lossy:
+			return config, errors.New("choose --safe or --lossy, not both")
+		case safe:
 			config.Migration = examples.Safe
+		case lossy:
+			config.Migration = examples.Lossy
 		}
 		return config, nil
 	}
