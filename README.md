@@ -137,7 +137,7 @@ Run `quakebase run --help` for the full list.
 
 ## How it works
 
-1. **Sandbox:** starts a temporary Postgres 16 that only your machine can reach. The first run downloads it from Maven Central and keeps the program (about 75 MB) in your user cache folder. Test data is always deleted.
+1. **Sandbox:** starts a temporary Postgres 16 that only your machine can reach. The first run downloads it from Maven Central, or from its Google mirror if that fails, and keeps the program (about 75 MB) in your user cache folder. Test data is always deleted.
 2. **Data check:** copies the database, saves every value, runs your change on the quiet copy and compares. It follows renamed tables and columns.
 3. **Version check:** runs each query from the old and new app on that copy, before and after the change.
 4. **Traffic:** opens one connection per simulated user, and each user keeps sending random queries from your file.
