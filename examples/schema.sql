@@ -13,4 +13,12 @@ SELECT
   now() - (n % 1000) * interval '1 day'
 FROM generate_series(1, 1500000) AS n;
 
-VACUUM ANALYZE users;
+CREATE TABLE wallets (
+  user_id int PRIMARY KEY REFERENCES users (id),
+  balance int NOT NULL
+);
+
+INSERT INTO wallets (user_id, balance)
+SELECT n, 1 + n % 5000 FROM generate_series(1, 100000) AS n;
+
+VACUUM ANALYZE users, wallets;

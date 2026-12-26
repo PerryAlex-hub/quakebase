@@ -6,6 +6,7 @@ import (
 
 	"github.com/PerryAlex-hub/quakebase/internal/compat"
 	"github.com/PerryAlex-hub/quakebase/internal/datacheck"
+	"github.com/PerryAlex-hub/quakebase/internal/halfway"
 	"github.com/PerryAlex-hub/quakebase/internal/migration"
 	"github.com/PerryAlex-hub/quakebase/internal/sandbox"
 	"github.com/PerryAlex-hub/quakebase/internal/traffic"
@@ -14,6 +15,9 @@ import (
 type rehearsal struct {
 	data   datacheck.Result
 	compat compat.Result
+	before compat.Outcomes
+	saved  []int
+	clean  datacheck.Fingerprint
 	failed bool
 }
 
@@ -36,7 +40,8 @@ func rehearse(ctx context.Context, url string, config Config, old, new []traffic
 			}
 		}
 
-		if err := migration.Run(ctx, copyURL, "quakebase_rehearsal", config.Migration, config.Transaction); err != nil {
+		r.before = outcomes
+		if r.saved, err = migration.Run(ctx, copyURL, "quakebase_rehearsal", config.statements()); err != nil {
 			r.failed = true
 			return ctx.Err()
 		}
@@ -52,7 +57,10 @@ func rehearse(ctx context.Context, url string, config Config, old, new []traffic
 			}
 			r.compat = compat.Judge(outcomes)
 		}
-		return nil
+		if !config.SkipStops && halfway.NeedsCheck(config.statements(), r.saved) {
+			r.clean, err = datacheck.TakeFingerprint(ctx, copyURL)
+		}
+		return err
 	})
 	return r, err
 }
