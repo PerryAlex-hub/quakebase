@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os/exec"
@@ -9,7 +10,7 @@ import (
 	"time"
 )
 
-const image = "postgres:16-alpine"
+const defaultImage = "postgres:16-alpine"
 
 type container struct {
 	id  string
@@ -31,7 +32,7 @@ func startDocker(ctx context.Context, opts Options) (Sandbox, error) {
 	if opts.Memory != "" {
 		args = append(args, "--memory", opts.Memory)
 	}
-	args = append(args, image, "-c", "max_connections="+strconv.Itoa(opts.MaxConnections))
+	args = append(args, cmp.Or(opts.Image, defaultImage), "-c", "max_connections="+strconv.Itoa(opts.MaxConnections))
 
 	id, err := docker(ctx, args...)
 	if err != nil {

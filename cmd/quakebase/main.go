@@ -249,6 +249,7 @@ func parseDouble(args []string) (double.Config, error) {
 func sandboxFlags(flags *flag.FlagSet, options *sandbox.Options) {
 	flags.IntVar(&options.MaxConnections, "max-connections", 100, "database connection limit")
 	flags.BoolVar(&options.Docker, "docker", false, "run the temporary Postgres in Docker")
+	flags.StringVar(&options.Image, "image", "", "Postgres image, such as pgvector/pgvector:pg16 (needs --docker)")
 	flags.StringVar(&options.CPUs, "cpus", "", "CPU limit, such as 0.5 (needs --docker)")
 	flags.StringVar(&options.Memory, "memory", "", "memory limit, such as 512m (needs --docker)")
 }
