@@ -1,0 +1,13 @@
+# Changelog
+
+This project follows [Semantic Versioning](https://semver.org).
+
+## [0.1.0] - 2026-12-26
+
+### Added
+
+- `quakebase demo` and `quakebase run`, which run a migration under simulated traffic.
+- Report of slow requests, failed requests and table locks, with exit codes for CI.
+- Temporary Postgres that needs no Docker, and an optional Docker mode with CPU and memory limits.
+
+[0.1.0]: https://github.com/PerryAlex-hub/quakebase/releases/tag/v0.1.0

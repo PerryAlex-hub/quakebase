@@ -1,0 +1,141 @@
+package report
+
+import (
+	"cmp"
+	"fmt"
+	"io"
+	"math"
+	"slices"
+	"text/tabwriter"
+	"time"
+
+	"github.com/PerryAlex-hub/quakebase/internal/traffic"
+	"github.com/PerryAlex-hub/quakebase/internal/watch"
+)
+
+type Input struct {
+	Results      []traffic.Result
+	Findings     watch.Findings
+	Start        time.Time
+	End          time.Time
+	MigrationErr error
+	Users        int
+	MaxFreeze    time.Duration
+}
+
+type Row struct {
+	Query      string
+	BeforeP95  time.Duration
+	Requests   int
+	Slowest    time.Duration
+	Failed     int
+	FirstError error
+}
+
+type Report struct {
+	Input
+	Rows []Row
+}
+
+func Build(in Input) Report {
+	before := map[string][]time.Duration{}
+	rows := map[string]*Row{}
+	for _, result := range in.Results {
+		row := rows[result.Query]
+		if row == nil {
+			row = &Row{Query: result.Query}
+			rows[result.Query] = row
+		}
+		finished := result.Start.Add(result.Took)
+		if finished.Before(in.Start) {
+			before[result.Query] = append(before[result.Query], result.Took)
+			continue
+		}
+		if result.Start.After(in.End) {
+			continue
+		}
+		row.Requests++
+		row.Slowest = max(row.Slowest, result.Took)
+		if result.Err != nil {
+			row.Failed++
+			row.FirstError = cmp.Or(row.FirstError, result.Err)
+		}
+	}
+
+	report := Report{Input: in}
+	for name, row := range rows {
+		row.BeforeP95 = percentile(before[name], 0.95)
+		report.Rows = append(report.Rows, *row)
+	}
+	slices.SortFunc(report.Rows, func(a, b Row) int {
+		return cmp.Or(cmp.Compare(b.Slowest, a.Slowest), cmp.Compare(a.Query, b.Query))
+	})
+	return report
+}
+
+func (r Report) Problems() []string {
+	var problems []string
+	if r.MigrationErr != nil {
+		problems = append(problems, fmt.Sprintf("The migration failed: %v", r.MigrationErr))
+	}
+	for _, row := range r.Rows {
+		if row.Failed > 0 {
+			problems = append(problems, fmt.Sprintf("%q failed %d times. First error: %v", row.Query, row.Failed, row.FirstError))
+		}
+		if row.Slowest > r.MaxFreeze {
+			problems = append(problems, fmt.Sprintf("%q took up to %s. Your limit is %s.", row.Query, show(row.Slowest), show(r.MaxFreeze)))
+		}
+	}
+	return problems
+}
+
+func (r Report) Write(w io.Writer) {
+	fmt.Fprintf(w, "\nMigration ran for %s with %d users active.\n\n", show(r.End.Sub(r.Start)), r.Users)
+
+	table := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
+	fmt.Fprintln(table, "QUERY\tNORMAL (P95)\tSLOWEST DURING\tREQUESTS\tFAILED")
+	for _, row := range r.Rows {
+		fmt.Fprintf(table, "%s\t%s\t%s\t%d\t%d\n", row.Query, show(row.BeforeP95), show(row.Slowest), row.Requests, row.Failed)
+	}
+	table.Flush()
+
+	fmt.Fprintf(w, "\nMost users stuck behind a table lock at once: %d\n", r.Findings.PeakWaiting)
+	for _, lock := range r.Findings.Locks {
+		fmt.Fprintf(w, "The migration held %s on %q, which blocks %s.\n", lock.Mode, lock.Table, blocks(lock.Mode))
+	}
+
+	problems := r.Problems()
+	if len(problems) == 0 {
+		fmt.Fprintf(w, "\nPASS: no request failed or waited longer than %s.\n", show(r.MaxFreeze))
+		return
+	}
+	fmt.Fprintln(w, "\nFAIL")
+	for _, problem := range problems {
+		fmt.Fprintln(w, "  -", problem)
+	}
+}
+
+func blocks(mode string) string {
+	switch mode {
+	case "AccessExclusiveLock":
+		return "all reads and writes"
+	case "ExclusiveLock", "ShareRowExclusiveLock", "ShareLock":
+		return "writes"
+	}
+	return "some operations"
+}
+
+func percentile(values []time.Duration, p float64) time.Duration {
+	if len(values) == 0 {
+		return 0
+	}
+	sorted := slices.Sorted(slices.Values(values))
+	return sorted[int(math.Ceil(p*float64(len(sorted))))-1]
+}
+
+func show(d time.Duration) string {
+	if d < time.Second {
+		return fmt.Sprintf("%.1fms", float64(d.Microseconds())/1000)
+	}
+	return fmt.Sprintf("%.2fs", d.Seconds())
+}

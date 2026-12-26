@@ -1,0 +1,133 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"runtime/debug"
+	"syscall"
+	"time"
+
+	"github.com/PerryAlex-hub/quakebase/examples"
+	"github.com/PerryAlex-hub/quakebase/internal/quake"
+)
+
+const usage = `Quakebase shakes your database change before real users do.
+
+Usage:
+  quakebase demo [--safe] [flags]
+  quakebase run --setup schema.sql --migration change.sql --traffic traffic.sql [flags]
+  quakebase version
+
+Run "quakebase run --help" to see every flag.
+Exit codes: 0 pass, 1 problems found, 2 could not run the test.
+`
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	passed, err := execute(ctx, os.Args[1:])
+	stop()
+
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+	case err != nil:
+		fmt.Fprintln(os.Stderr, "quakebase:", err)
+		os.Exit(2)
+	case !passed:
+		os.Exit(1)
+	}
+}
+
+func execute(ctx context.Context, args []string) (bool, error) {
+	command := "help"
+	if len(args) > 0 {
+		command = args[0]
+	}
+	switch command {
+	case "demo", "run":
+		config, err := parseFlags(command, args[1:])
+		if err != nil {
+			return false, err
+		}
+		result, err := quake.Run(ctx, config, os.Stderr)
+		if err != nil {
+			return false, err
+		}
+		result.Write(os.Stdout)
+		return len(result.Problems()) == 0, nil
+	case "version", "--version":
+		fmt.Println(version())
+		return true, nil
+	case "help", "--help", "-h":
+		fmt.Print(usage)
+		return true, nil
+	}
+	return false, fmt.Errorf("unknown command %q\n\n%s", command, usage)
+}
+
+func parseFlags(command string, args []string) (quake.Config, error) {
+	var config quake.Config
+	var setup, change, traffic string
+	var safe bool
+
+	flags := flag.NewFlagSet("quakebase "+command, flag.ContinueOnError)
+	if command == "demo" {
+		flags.BoolVar(&safe, "safe", false, "run the safe version of the demo migration")
+	} else {
+		flags.StringVar(&setup, "setup", "", "SQL file that creates tables and fake data")
+		flags.StringVar(&change, "migration", "", "SQL file with the change to test")
+		flags.StringVar(&traffic, "traffic", "", "SQL file with the queries users send")
+	}
+	flags.IntVar(&config.Users.Users, "users", 50, "users sending queries at the same time")
+	flags.DurationVar(&config.Users.Pause, "pause", 50*time.Millisecond, "average pause between a user's queries")
+	flags.DurationVar(&config.Users.Timeout, "timeout", 5*time.Second, "how long a user waits before giving up")
+	flags.DurationVar(&config.Warmup, "warmup", 3*time.Second, "normal traffic before the migration")
+	flags.DurationVar(&config.MaxFreeze, "max-freeze", 500*time.Millisecond, "longest acceptable request during the migration")
+	flags.BoolVar(&config.Transaction, "transaction", false, "run the whole migration in one transaction")
+	flags.IntVar(&config.Sandbox.MaxConnections, "max-connections", 100, "database connection limit")
+	flags.BoolVar(&config.Sandbox.Docker, "docker", false, "run the temporary Postgres in Docker")
+	flags.StringVar(&config.Sandbox.CPUs, "cpus", "", "CPU limit, such as 0.5 (needs --docker)")
+	flags.StringVar(&config.Sandbox.Memory, "memory", "", "memory limit, such as 512m (needs --docker)")
+	if err := flags.Parse(args); err != nil {
+		return config, err
+	}
+	if flags.NArg() > 0 {
+		return config, fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+
+	if command == "demo" {
+		config.Setup, config.Traffic, config.Migration = examples.Schema, examples.Traffic, examples.Dangerous
+		if safe {
+			config.Migration = examples.Safe
+		}
+		return config, nil
+	}
+
+	var err error
+	if config.Setup, err = readFile("setup", setup); err != nil {
+		return config, err
+	}
+	if config.Migration, err = readFile("migration", change); err != nil {
+		return config, err
+	}
+	config.Traffic, err = readFile("traffic", traffic)
+	return config, err
+}
+
+func readFile(name, path string) (string, error) {
+	if path == "" {
+		return "", fmt.Errorf("--%s is required", name)
+	}
+	content, err := os.ReadFile(path)
+	return string(content), err
+}
+
+func version() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+		return info.Main.Version
+	}
+	return "unknown"
+}
