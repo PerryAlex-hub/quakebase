@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/PerryAlex-hub/quakebase/internal/halfway"
 	"github.com/PerryAlex-hub/quakebase/internal/migration"
 	"github.com/PerryAlex-hub/quakebase/internal/report"
 	"github.com/PerryAlex-hub/quakebase/internal/sandbox"
@@ -24,12 +25,15 @@ type Config struct {
 	Transaction bool
 	SkipData    bool
 	SkipCompat  bool
+	SkipStops   bool
 	Allow       []string
 	Warmup      time.Duration
 	MaxFreeze   time.Duration
 	Users       traffic.Options
 	Sandbox     sandbox.Options
 }
+
+func (c Config) statements() []string { return migration.Statements(c.Migration, c.Transaction) }
 
 func (c Config) validate() error {
 	switch {
@@ -75,19 +79,38 @@ func Run(ctx context.Context, config Config, log io.Writer) (result report.Repor
 	}()
 
 	fmt.Fprintln(log, "Creating tables and fake data...")
-	if err := migration.Run(ctx, box.URL(), "quakebase_setup", config.Setup, false); err != nil {
+	if _, err := migration.Run(ctx, box.URL(), "quakebase_setup", migration.Split(config.Setup)); err != nil {
 		return result, fmt.Errorf("setup: %w", err)
 	}
 
 	var practice rehearsal
-	if !config.SkipData || !config.SkipCompat {
+	if !config.SkipData || !config.SkipCompat || !config.SkipStops {
 		fmt.Fprintln(log, "Checking data and app versions on a quiet copy...")
 		if practice, err = rehearse(ctx, box.URL(), config, queries, newQueries); err != nil {
 			return result, err
 		}
 	}
+	before := practice.before.OldBefore
 	if practice.compat.Ran && !practice.compat.OldWorks() && practice.compat.NewWorksEarly() {
-		queries = newQueries
+		queries, before = newQueries, practice.before.NewBefore
+	}
+
+	var stops halfway.Result
+	if !config.SkipStops && !practice.failed {
+		fmt.Fprintln(log, "Stopping the migration halfway on more copies...")
+		input := halfway.Input{
+			URL:        box.URL(),
+			Statements: config.statements(),
+			Saved:      practice.saved,
+			Clean:      practice.clean,
+			Known:      practice.compat.OldOnNew,
+		}
+		if !config.SkipCompat {
+			input.Queries, input.Before = queries, before
+		}
+		if stops, err = halfway.Check(ctx, input); err != nil {
+			return result, err
+		}
 	}
 
 	fmt.Fprintf(log, "Sending traffic from %d users...\n", config.Users.Users)
@@ -108,7 +131,7 @@ func Run(ctx context.Context, config Config, log io.Writer) (result report.Repor
 
 	fmt.Fprintln(log, "Running the migration...")
 	start := time.Now()
-	migrationErr := migration.Run(ctx, box.URL(), migration.AppName, config.Migration, config.Transaction)
+	_, migrationErr := migration.Run(ctx, box.URL(), migration.AppName, config.statements())
 	end := time.Now()
 
 	findings, watchErr := watcher.Stop()
@@ -122,6 +145,7 @@ func Run(ctx context.Context, config Config, log io.Writer) (result report.Repor
 		Findings:     findings,
 		Data:         practice.data,
 		Compat:       practice.compat,
+		Stops:        stops,
 		CopyFailed:   practice.failed,
 		Start:        start,
 		End:          end,

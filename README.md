@@ -5,7 +5,7 @@
 
 **Shake your database change before real users do.**
 
-A small migration can lock a table and freeze a live app. Quakebase runs your migration on a temporary Postgres while simulated users are querying it, then shows which requests got stuck, for how long, and which lock caused it. It also checks whether the migration lost or changed any data, and whether the old version of your app still works after it.
+A small migration can lock a table and freeze a live app. Quakebase runs your migration on a temporary Postgres while simulated users are querying it, then shows which requests got stuck, for how long, and which lock caused it. It also checks whether the migration lost or changed any data, whether the old version of your app still works after it, and what happens if it stops halfway.
 
 It never connects to your real database. It creates its own, uses it and deletes it.
 
@@ -33,7 +33,7 @@ Most users stuck behind a table lock at once: 50
 The migration held ShareLock on "users", which blocks writes.
 ```
 
-Every login waited for the index to finish. Now run the safe version, which uses `CREATE INDEX CONCURRENTLY`:
+Every login waited for the index to finish. Now run the safe version, which uses `CREATE INDEX CONCURRENTLY` and first removes any broken index from an earlier try:
 
 ```sh
 quakebase demo --safe
@@ -58,7 +58,7 @@ quakebase demo --lossy
 ```
 
 ```text
-Data check: compared 1500000 rows (tables: 1).
+Data check: compared 1600000 rows (tables: 2).
 
 FAIL
   - "view profile" took up to 2.42s. Your limit is 500.0ms.
@@ -84,6 +84,24 @@ FAIL
   - Old app on the new database: "view profile" fails: column "country" does not exist.
   - New app on the old database: "view profile" fails: column "location" does not exist.
 ```
+
+### Catch migrations that are unsafe to run again
+
+A migration can stop halfway because of a timeout, a crash or a lost connection, and the usual fix is to run it again. This demo changes wallet balances from naira to kobo:
+
+```sh
+quakebase demo --halfway
+```
+
+```text
+Stopping halfway: not safe (stopping points tried: 1).
+Advice: use one transaction, or make every step safe to repeat.
+
+FAIL
+  - If it stops after step 1 (UPDATE wallets SET balance = balance * 100), running it again works but leaves wrong data in: wallets.
+```
+
+The second run multiplies every balance by 100 again. Add `--transaction` to see it become safe.
 
 These are results from one machine. Yours will differ.
 
@@ -126,6 +144,7 @@ See [`examples`](examples) for the files the demo uses.
 | `--new-traffic` | none | Queries the next version of your app sends |
 | `--skip-data` | off | Skip the check for lost or changed data |
 | `--skip-versions` | off | Skip the check for old and new app versions |
+| `--skip-stops` | off | Skip the check for stopping halfway |
 | `--docker` | off | Run the temporary Postgres in Docker |
 | `--cpus`, `--memory` | none | Limit the temporary Postgres (needs `--docker`) |
 
@@ -140,17 +159,19 @@ Run `quakebase run --help` for the full list.
 1. **Sandbox:** starts a temporary Postgres 16 that only your machine can reach. The first run downloads it from Maven Central, or from its Google mirror if that fails, and keeps the program (about 75 MB) in your user cache folder. Test data is always deleted.
 2. **Data check:** copies the database, saves every value, runs your change on the quiet copy and compares. It follows renamed tables and columns.
 3. **Version check:** runs each query from the old and new app on that copy, before and after the change.
-4. **Traffic:** opens one connection per simulated user, and each user keeps sending random queries from your file.
-5. **Migration:** runs your change in the middle of that traffic.
-6. **Watcher:** checks Postgres about every 50ms for waiting users and the locks held by the migration.
-7. **Report:** compares requests before and during the migration.
+4. **Halfway check:** on a fresh copy each time, stops after every saved step and in the middle of `CONCURRENTLY` commands. Then it tests the app, runs the change again and compares the data with a clean run.
+5. **Traffic:** opens one connection per simulated user, and each user keeps sending random queries from your file.
+6. **Migration:** runs your change in the middle of that traffic.
+7. **Watcher:** checks Postgres about every 50ms for waiting users and the locks held by the migration.
+8. **Report:** compares requests before and during the migration.
 
 ## Limits
 
 - Results are estimates. Your real server has different hardware, data and traffic.
 - A lock held for less than about 50ms can be missed, although slow requests are still counted.
 - The data check compares every row only in tables with a primary key. Other tables only get a row count. Values that were `NULL` before are ignored, so filling them in is fine.
-- Your migration runs twice, on two databases in one Postgres. Commands that affect the whole server, such as `CREATE ROLE`, fail the second time unless you use both `--skip-data` and `--skip-versions`.
+- Your migration runs several times, on separate databases in one Postgres. Commands that affect the whole server, such as `CREATE ROLE`, fail the second time unless you use `--skip-data`, `--skip-versions` and `--skip-stops` together.
+- The halfway check tries the first 10 stopping points. It assumes you would run the whole file again from the start.
 - The version check runs each query once and only knows the queries in your files.
 - Only Postgres 16 is supported for now.
 - The default sandbox can't run as root. Use a normal user or `--docker`.
@@ -161,7 +182,7 @@ Run `quakebase run --help` for the full list.
 - [x] Run a migration under traffic and report freezes
 - [x] Check for lost or changed data
 - [x] Check old and new versions of an app against the change
-- [ ] Stop a migration halfway and check what it leaves behind
+- [x] Stop a migration halfway and check what it leaves behind
 - [ ] Find double actions, such as one payment going through twice
 - [ ] GitHub Action that comments on pull requests
 - [ ] Replay page with a timeline

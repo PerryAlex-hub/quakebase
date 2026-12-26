@@ -2,6 +2,7 @@ package migration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/PerryAlex-hub/quakebase/internal/sandbox"
@@ -9,25 +10,33 @@ import (
 
 const AppName = "quakebase_migration"
 
-func Run(ctx context.Context, url, appName, sql string, transaction bool) error {
-	statements := Split(sql)
-	if len(statements) == 0 {
-		return fmt.Errorf("no SQL statements found")
-	}
-	if transaction {
-		statements = append(append([]string{"BEGIN"}, statements...), "COMMIT")
-	}
+const idle = 'I'
 
+func Statements(sql string, transaction bool) []string {
+	statements := Split(sql)
+	if transaction && len(statements) > 0 {
+		return append(append([]string{"BEGIN"}, statements...), "COMMIT")
+	}
+	return statements
+}
+
+func Run(ctx context.Context, url, appName string, statements []string) (saved []int, err error) {
+	if len(statements) == 0 {
+		return nil, errors.New("no SQL statements found")
+	}
 	conn, err := sandbox.Connect(ctx, url, appName)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer conn.Close(context.WithoutCancel(ctx))
 
-	for _, statement := range statements {
+	for i, statement := range statements {
 		if _, err := conn.PgConn().Exec(ctx, statement).ReadAll(); err != nil {
-			return fmt.Errorf("%w\nstatement: %s", err, statement)
+			return saved, fmt.Errorf("%w\nstatement: %s", err, statement)
+		}
+		if conn.PgConn().TxStatus() == idle {
+			saved = append(saved, i+1)
 		}
 	}
-	return nil
+	return saved, nil
 }

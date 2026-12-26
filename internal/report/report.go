@@ -11,6 +11,7 @@ import (
 
 	"github.com/PerryAlex-hub/quakebase/internal/compat"
 	"github.com/PerryAlex-hub/quakebase/internal/datacheck"
+	"github.com/PerryAlex-hub/quakebase/internal/halfway"
 	"github.com/PerryAlex-hub/quakebase/internal/traffic"
 	"github.com/PerryAlex-hub/quakebase/internal/watch"
 )
@@ -20,6 +21,7 @@ type Input struct {
 	Findings     watch.Findings
 	Data         datacheck.Result
 	Compat       compat.Result
+	Stops        halfway.Result
 	CopyFailed   bool
 	Start        time.Time
 	End          time.Time
@@ -96,7 +98,8 @@ func (r Report) Problems() []string {
 			problems = append(problems, fmt.Sprintf("%s: %s.", finding.Where, finding.Text))
 		}
 	}
-	return append(problems, r.Compat.Problems()...)
+	problems = append(problems, r.Compat.Problems()...)
+	return append(problems, r.Stops.Problems...)
 }
 
 func (r Report) Write(w io.Writer) {
@@ -116,6 +119,7 @@ func (r Report) Write(w io.Writer) {
 
 	r.writeData(w)
 	r.writeCompat(w)
+	r.writeStops(w)
 
 	problems := r.Problems()
 	if len(problems) == 0 {
@@ -144,7 +148,7 @@ func (r Report) writeData(w io.Writer) {
 
 func (r Report) writeCompat(w io.Writer) {
 	if r.CopyFailed {
-		fmt.Fprintln(w, "\nNote: data and app versions were not checked, because the migration failed on a quiet copy.")
+		fmt.Fprintln(w, "\nNote: only the traffic test ran, because the migration failed on a quiet copy.")
 	}
 	if !r.Compat.Ran {
 		return
@@ -158,6 +162,23 @@ func (r Report) writeCompat(w io.Writer) {
 		fmt.Fprintln(w, "Advice:", advice)
 	}
 	for _, note := range r.Compat.Notes {
+		fmt.Fprintln(w, "Note:", note)
+	}
+}
+
+func (r Report) writeStops(w io.Writer) {
+	switch {
+	case !r.Stops.Ran:
+		return
+	case r.Stops.Points == 0:
+		fmt.Fprintln(w, "\nStopping halfway: safe, it either finishes or changes nothing.")
+	case len(r.Stops.Problems) == 0:
+		fmt.Fprintf(w, "\nStopping halfway: safe to run again (stopping points tried: %d).\n", r.Stops.Points)
+	default:
+		fmt.Fprintf(w, "\nStopping halfway: not safe (stopping points tried: %d).\n", r.Stops.Points)
+		fmt.Fprintln(w, "Advice: use one transaction, or make every step safe to repeat.")
+	}
+	for _, note := range r.Stops.Notes {
 		fmt.Fprintln(w, "Note:", note)
 	}
 }
