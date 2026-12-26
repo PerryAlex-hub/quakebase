@@ -15,6 +15,18 @@ go test ./...
 
 `-short` skips the tests that start Postgres. To run those in Docker instead, set `QUAKEBASE_TEST_DOCKER=1`.
 
+To change the replay page, you also need Node 22.18 or newer:
+
+```sh
+cd web/replay
+npm ci
+npm run check
+npm test
+npm run build
+```
+
+The build writes `internal/replay/page.html`. Commit that file too, so people can install Quakebase without Node.
+
 ## Branches
 
 1. Create a branch from `dev`, such as `feat/replay-page` or `fix/lock-names`.
@@ -43,3 +55,5 @@ go test ./...
 | `internal/halfway` | Stops the migration at different points |
 | `internal/watch` | Watches locks |
 | `internal/report` | Works out and prints the result |
+| `internal/replay` | Puts the recorded data into the replay page |
+| `web/replay` | The replay page, in TypeScript |
