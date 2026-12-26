@@ -1,0 +1,15 @@
+package examples
+
+import _ "embed"
+
+//go:embed schema.sql
+var Schema string
+
+//go:embed traffic.sql
+var Traffic string
+
+//go:embed dangerous.sql
+var Dangerous string
+
+//go:embed safe.sql
+var Safe string
