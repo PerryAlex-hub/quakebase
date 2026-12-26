@@ -7,7 +7,6 @@ import (
 	"io"
 	"time"
 
-	"github.com/PerryAlex-hub/quakebase/internal/datacheck"
 	"github.com/PerryAlex-hub/quakebase/internal/migration"
 	"github.com/PerryAlex-hub/quakebase/internal/report"
 	"github.com/PerryAlex-hub/quakebase/internal/sandbox"
@@ -21,8 +20,10 @@ type Config struct {
 	Setup       string
 	Migration   string
 	Traffic     string
+	NewTraffic  string
 	Transaction bool
 	SkipData    bool
+	SkipCompat  bool
 	Allow       []string
 	Warmup      time.Duration
 	MaxFreeze   time.Duration
@@ -54,6 +55,12 @@ func Run(ctx context.Context, config Config, log io.Writer) (result report.Repor
 	if err != nil {
 		return result, fmt.Errorf("traffic: %w", err)
 	}
+	var newQueries []traffic.Query
+	if config.NewTraffic != "" {
+		if newQueries, err = traffic.Parse(config.NewTraffic); err != nil {
+			return result, fmt.Errorf("new traffic: %w", err)
+		}
+	}
 
 	fmt.Fprintln(log, "Starting a temporary Postgres (the first run downloads it)...")
 	box, err := sandbox.Start(ctx, config.Sandbox)
@@ -72,12 +79,15 @@ func Run(ctx context.Context, config Config, log io.Writer) (result report.Repor
 		return result, fmt.Errorf("setup: %w", err)
 	}
 
-	var data datacheck.Result
-	if !config.SkipData {
-		fmt.Fprintln(log, "Checking for lost or changed data on a quiet copy...")
-		if data, err = datacheck.Run(ctx, box.URL(), config.Migration, config.Transaction, config.Allow); err != nil {
-			return result, fmt.Errorf("data check: %w", err)
+	var practice rehearsal
+	if !config.SkipData || !config.SkipCompat {
+		fmt.Fprintln(log, "Checking data and app versions on a quiet copy...")
+		if practice, err = rehearse(ctx, box.URL(), config, queries, newQueries); err != nil {
+			return result, err
 		}
+	}
+	if practice.compat.Ran && !practice.compat.OldWorks() && practice.compat.NewWorksEarly() {
+		queries = newQueries
 	}
 
 	fmt.Fprintf(log, "Sending traffic from %d users...\n", config.Users.Users)
@@ -110,7 +120,9 @@ func Run(ctx context.Context, config Config, log io.Writer) (result report.Repor
 	return report.Build(report.Input{
 		Results:      results,
 		Findings:     findings,
-		Data:         data,
+		Data:         practice.data,
+		Compat:       practice.compat,
+		CopyFailed:   practice.failed,
 		Start:        start,
 		End:          end,
 		MigrationErr: migrationErr,

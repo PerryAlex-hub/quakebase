@@ -60,8 +60,12 @@ func startLocal(ctx context.Context, opts Options) (Sandbox, error) {
 		}).
 		Logger(&logs)
 
-	postgres := embedded.NewDatabase(config)
-	if err := postgres.Start(); err != nil {
+	var postgres *embedded.EmbeddedPostgres
+	err = retryDownload(ctx, retryWaits, func(source string) error {
+		postgres = embedded.NewDatabase(config.BinaryRepositoryURL(source))
+		return postgres.Start()
+	})
+	if err != nil {
 		os.RemoveAll(dir)
 		return nil, fmt.Errorf("start postgres: %w\n%s", err, logs.String())
 	}

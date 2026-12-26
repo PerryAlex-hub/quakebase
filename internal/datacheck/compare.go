@@ -32,7 +32,7 @@ func takeSnapshot(ctx context.Context, conn *pgx.Conn, t Table) (int64, error) {
 	return tag.RowsAffected(), err
 }
 
-func (c *checker) compareTable(ctx context.Context, before Table, after []Table, rows int64) error {
+func (c *Checker) compareTable(ctx context.Context, before Table, after []Table, rows int64) error {
 	if rows == 0 {
 		return nil
 	}
@@ -86,7 +86,7 @@ func (c *checker) compareTable(ctx context.Context, before Table, after []Table,
 	return nil
 }
 
-func (c *checker) compareOneByOne(ctx context.Context, before, now Table, keys, others []pair) error {
+func (c *Checker) compareOneByOne(ctx context.Context, before, now Table, keys, others []pair) error {
 	lost, _, err := c.countChanges(ctx, before, now, keys, nil)
 	if err != nil {
 		c.note("Could not match rows in %s: %v", before.label(), err)
@@ -106,7 +106,7 @@ func (c *checker) compareOneByOne(ctx context.Context, before, now Table, keys, 
 	return ctx.Err()
 }
 
-func (c *checker) compareCounts(ctx context.Context, before, now Table, rows int64) error {
+func (c *Checker) compareCounts(ctx context.Context, before, now Table, rows int64) error {
 	c.note("%s has no usable primary key, so only its row count was compared.", before.label())
 	var left int64
 	if err := c.conn.QueryRow(ctx, "SELECT count(*) FROM "+quote(now.Schema, now.Name)).Scan(&left); err != nil {
@@ -116,7 +116,7 @@ func (c *checker) compareCounts(ctx context.Context, before, now Table, rows int
 	return nil
 }
 
-func (c *checker) countChanges(ctx context.Context, before, now Table, keys, others []pair) (int64, []int64, error) {
+func (c *Checker) countChanges(ctx context.Context, before, now Table, keys, others []pair) (int64, []int64, error) {
 	counts := []string{fmt.Sprintf("count(*) FILTER (WHERE a.%s IS NULL)", snapshotColumn(keys[0].before))}
 	for _, p := range others {
 		counts = append(counts, fmt.Sprintf("count(*) FILTER (WHERE %s)", changedCondition(keys, p)))
@@ -134,13 +134,13 @@ func (c *checker) countChanges(ctx context.Context, before, now Table, keys, oth
 	return values[0], values[1:], nil
 }
 
-func (c *checker) reportLost(t Table, lost int64) {
+func (c *Checker) reportLost(t Table, lost int64) {
 	if lost > 0 {
 		c.found(t.label(), "", "lost %s", plural(lost, "row"))
 	}
 }
 
-func (c *checker) reportChanged(ctx context.Context, before, now Table, keys []pair, p pair, changed int64) error {
+func (c *Checker) reportChanged(ctx context.Context, before, now Table, keys []pair, p pair, changed int64) error {
 	if changed == 0 {
 		return nil
 	}

@@ -58,7 +58,7 @@ func TestPassesQuickMigration(t *testing.T) {
 
 func TestReportsBrokenQueries(t *testing.T) {
 	problems := run(t, "ALTER TABLE users RENAME TO people; SELECT pg_sleep(0.5);").Problems()
-	if len(problems) != 1 || !strings.Contains(problems[0], "does not exist") {
+	if len(problems) != 2 || !strings.Contains(problems[0], "does not exist") || !strings.Contains(problems[1], "Old app") {
 		t.Errorf("unexpected problems: %q", problems)
 	}
 }

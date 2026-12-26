@@ -2,19 +2,11 @@ package datacheck
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/url"
 	"slices"
 
-	"github.com/PerryAlex-hub/quakebase/internal/migration"
 	"github.com/PerryAlex-hub/quakebase/internal/sandbox"
 	"github.com/jackc/pgx/v5"
-)
-
-const (
-	appName      = "quakebase_datacheck"
-	copyDatabase = "quakebase_copy"
 )
 
 type Finding struct {
@@ -31,81 +23,65 @@ type Result struct {
 	Notes    []string
 }
 
-type checker struct {
+type Checker struct {
 	conn   *pgx.Conn
 	allow  []string
+	tables []Table
+	rows   []int64
 	result Result
 }
 
-func Run(ctx context.Context, databaseURL, migrationSQL string, transaction bool, allow []string) (result Result, err error) {
-	source, err := url.Parse(databaseURL)
+func Save(ctx context.Context, url string, allow []string) (*Checker, error) {
+	conn, err := sandbox.Connect(ctx, url, "quakebase_datacheck")
 	if err != nil {
-		return result, err
+		return nil, err
 	}
-	admin, err := sandbox.Connect(ctx, withDatabase(*source, "template1"), appName)
-	if err != nil {
-		return result, err
+	c := &Checker{conn: conn, allow: allow}
+	if err := c.save(ctx); err != nil {
+		c.Close(ctx)
+		return nil, err
 	}
-	defer admin.Close(context.WithoutCancel(ctx))
-
-	original := source.Path[1:]
-	// Postgres refuses to copy a database while anything is connected to it.
-	if _, err := admin.Exec(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1", original); err != nil {
-		return result, err
-	}
-	if _, err := admin.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s", copyDatabase, quote(original))); err != nil {
-		return result, fmt.Errorf("copy the database: %w", err)
-	}
-	defer func() {
-		_, dropErr := admin.Exec(ctx, fmt.Sprintf("DROP DATABASE %s WITH (FORCE)", copyDatabase))
-		err = errors.Join(err, dropErr)
-	}()
-
-	return check(ctx, withDatabase(*source, copyDatabase), migrationSQL, transaction, allow)
+	return c, nil
 }
 
-func check(ctx context.Context, copyURL, migrationSQL string, transaction bool, allow []string) (Result, error) {
-	conn, err := sandbox.Connect(ctx, copyURL, appName)
-	if err != nil {
-		return Result{}, err
+func (c *Checker) save(ctx context.Context) error {
+	var err error
+	if c.tables, err = readTables(ctx, c.conn); err != nil {
+		return err
 	}
-	defer conn.Close(context.WithoutCancel(ctx))
-	c := &checker{conn: conn, allow: allow}
-
-	before, err := readTables(ctx, conn)
-	if err != nil {
-		return c.result, err
+	if _, err := c.conn.Exec(ctx, "CREATE SCHEMA "+snapshotSchema); err != nil {
+		return err
 	}
-	if _, err := conn.Exec(ctx, "CREATE SCHEMA "+snapshotSchema); err != nil {
-		return c.result, err
-	}
-	rows := make([]int64, len(before))
-	for i, table := range before {
-		if rows[i], err = takeSnapshot(ctx, conn, table); err != nil {
-			return c.result, fmt.Errorf("snapshot %s: %w", table.label(), err)
+	for _, table := range c.tables {
+		rows, err := takeSnapshot(ctx, c.conn, table)
+		if err != nil {
+			return fmt.Errorf("snapshot %s: %w", table.label(), err)
 		}
-		c.result.Rows += rows[i]
+		c.rows = append(c.rows, rows)
+		c.result.Rows += rows
 	}
+	return nil
+}
 
-	if err := migration.Run(ctx, copyURL, appName, migrationSQL, transaction); err != nil {
-		c.note("Data was not compared, because the migration failed on a quiet copy.")
-		return c.result, ctx.Err()
-	}
-
-	after, err := readTables(ctx, conn)
+func (c *Checker) Compare(ctx context.Context) (Result, error) {
+	after, err := readTables(ctx, c.conn)
 	if err != nil {
 		return c.result, err
 	}
-	for i, table := range before {
-		if err := c.compareTable(ctx, table, after, rows[i]); err != nil {
+	for i, table := range c.tables {
+		if err := c.compareTable(ctx, table, after, c.rows[i]); err != nil {
 			return c.result, fmt.Errorf("compare %s: %w", table.label(), err)
 		}
 	}
-	c.result.Ran, c.result.Tables = true, len(before)
+	c.result.Ran, c.result.Tables = true, len(c.tables)
 	return c.result, nil
 }
 
-func (c *checker) found(table, column, format string, args ...any) {
+func (c *Checker) Close(ctx context.Context) {
+	c.conn.Close(context.WithoutCancel(ctx))
+}
+
+func (c *Checker) found(table, column, format string, args ...any) {
 	where := table
 	if column != "" {
 		where += "." + column
@@ -117,18 +93,13 @@ func (c *checker) found(table, column, format string, args ...any) {
 	})
 }
 
+func (c *Checker) note(format string, args ...any) {
+	c.result.Notes = append(c.result.Notes, fmt.Sprintf(format, args...))
+}
+
 func plural(n int64, word string) string {
 	if n == 1 {
 		return "1 " + word
 	}
 	return fmt.Sprintf("%d %ss", n, word)
-}
-
-func (c *checker) note(format string, args ...any) {
-	c.result.Notes = append(c.result.Notes, fmt.Sprintf(format, args...))
-}
-
-func withDatabase(u url.URL, name string) string {
-	u.Path = "/" + name
-	return u.String()
 }
