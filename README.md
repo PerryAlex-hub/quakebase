@@ -113,7 +113,7 @@ quakebase run --setup schema.sql --migration change.sql --traffic traffic.sql
 
 | File | What goes in it |
 |---|---|
-| `schema.sql` | Your tables, plus enough fake data to be realistic |
+| `schema.sql` | Your tables, plus enough fake data to be realistic. Repeat `--setup` to use several files |
 | `change.sql` | The migration you want to test |
 | `traffic.sql` | The queries your users send, each with a name |
 
@@ -131,6 +131,43 @@ If the next version of your app sends different queries, put them in a second fi
 
 See [`examples`](examples) for the files the demo uses.
 
+### Test every pull request
+
+Quakebase is also a GitHub Action. It tests the migrations a pull request adds, comments the result and fails the check if it finds problems. Everything runs on your own GitHub runner.
+
+Save this as `.github/workflows/quakebase.yml` and change the paths to match your project:
+
+```yaml
+name: Quakebase
+on:
+  pull_request:
+    paths: ["db/migrations/**"]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  quakebase:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: PerryAlex-hub/quakebase@main
+        with:
+          migration: db/migrations/*.sql
+          setup: |
+            db/migrations/*.sql
+            db/seed.sql
+          traffic: db/traffic.sql
+```
+
+This builds the database from your older migrations and `seed.sql`, then tests each new migration in name order. Seed enough fake data to be realistic.
+
+- `new-traffic` and `flags` (such as `flags: --transaction --users 20`) are optional.
+- `comment: false` turns off the comment. The result is always in the job summary too.
+- Pull requests from forks can't comment, so they only get the job summary.
+- Use `pull_request`, not `pull_request_target`, which would give code from forks access to your repository.
+
 ### Useful flags
 
 | Flag | Default | Meaning |
@@ -141,6 +178,7 @@ See [`examples`](examples) for the files the demo uses.
 | `--max-connections` | `100` | Database connection limit |
 | `--transaction` | off | Run the whole migration in one transaction, as some migration tools do |
 | `--allow` | none | A table or `table.column` that is meant to change. Repeat it for more |
+| `--summary` | none | Also write the report to this file as Markdown |
 | `--new-traffic` | none | Queries the next version of your app sends |
 | `--skip-data` | off | Skip the check for lost or changed data |
 | `--skip-versions` | off | Skip the check for old and new app versions |
@@ -184,7 +222,7 @@ Run `quakebase run --help` for the full list.
 - [x] Check old and new versions of an app against the change
 - [x] Stop a migration halfway and check what it leaves behind
 - [ ] Find double actions, such as one payment going through twice
-- [ ] GitHub Action that comments on pull requests
+- [x] GitHub Action that comments on pull requests
 - [ ] Replay page with a timeline
 
 ## Contributing

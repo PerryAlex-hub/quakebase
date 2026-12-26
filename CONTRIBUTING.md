@@ -33,6 +33,7 @@ go test ./...
 | Folder | Job |
 |---|---|
 | `cmd/quakebase` | Reads commands and flags |
+| `action.yml`, `action` | GitHub Action |
 | `internal/quake` | Runs the steps in order |
 | `internal/sandbox` | Starts and deletes the temporary Postgres |
 | `internal/traffic` | Simulates users |
