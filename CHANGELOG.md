@@ -15,6 +15,7 @@ This project follows [Semantic Versioning](https://semver.org).
 - `--replay` saves a page that plays the test back, with a timeline of every request.
 - `--summary` for a Markdown report, and `--setup` can be repeated.
 - `quakebase double` runs an action twice, in many orders, and finds double payments and similar bugs.
+- `--image` to choose the Docker image, for extensions such as pgvector.
 - Temporary Postgres that needs no Docker, and an optional Docker mode with CPU and memory limits.
 
 [0.1.0]: https://github.com/PerryAlex-hub/quakebase/releases/tag/v0.1.0

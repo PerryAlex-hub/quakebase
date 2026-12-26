@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,6 +14,7 @@ import (
 
 type Options struct {
 	Docker         bool
+	Image          string
 	CPUs           string
 	Memory         string
 	MaxConnections int
@@ -24,11 +26,14 @@ type Sandbox interface {
 }
 
 func Start(ctx context.Context, opts Options) (Sandbox, error) {
+	if strings.HasPrefix(opts.Image, "-") {
+		return nil, errors.New("--image must be an image name, such as postgres:16-alpine")
+	}
 	if opts.Docker {
 		return startDocker(ctx, opts)
 	}
-	if opts.CPUs != "" || opts.Memory != "" {
-		return nil, errors.New("--cpus and --memory need --docker")
+	if opts.CPUs != "" || opts.Memory != "" || opts.Image != "" {
+		return nil, errors.New("--image, --cpus and --memory need --docker")
 	}
 	return startLocal(ctx, opts)
 }
