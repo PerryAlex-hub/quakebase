@@ -87,7 +87,7 @@ func TestCheck(t *testing.T) {
 			t.Errorf("got %+v, %v", result, err)
 		}
 		err = sandbox.WithCopy(t.Context(), box.URL(), func(url string) error {
-			events, err := play(t.Context(), url, steps, 2, []int{0, 0, 1, 1, 1, 0, 0, 1}, 0)
+			events, err := play(t.Context(), url, [][]Step{steps, steps}, []int{0, 0, 1, 1, 1, 0, 0, 1}, 0)
 			for _, event := range events {
 				if strings.Contains(event.Note, "deadlock") {
 					return err

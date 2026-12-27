@@ -14,6 +14,7 @@ import (
 type Config struct {
 	Setup     string
 	Action    string
+	Other     string
 	Allow     []string
 	MaxOrders int
 	Sandbox   sandbox.Options
@@ -29,6 +30,7 @@ type Test struct {
 
 type Result struct {
 	Steps   int
+	Other   int
 	Tests   []Test
 	Ignored []string
 }
@@ -51,6 +53,12 @@ func Run(ctx context.Context, config Config, log io.Writer) (result Result, err 
 	if err != nil {
 		return result, fmt.Errorf("action: %w", err)
 	}
+	var other []Step
+	if config.Other != "" {
+		if other, err = ParseSteps(config.Other); err != nil {
+			return result, fmt.Errorf("other action: %w", err)
+		}
+	}
 	if config.MaxOrders < 1 {
 		return result, errors.New("--max-orders must be at least 1")
 	}
@@ -70,6 +78,10 @@ func Run(ctx context.Context, config Config, log io.Writer) (result Result, err 
 	fmt.Fprintln(log, "Creating tables and fake data...")
 	if _, err := migration.Run(ctx, box.URL(), "quakebase_setup", migration.Split(config.Setup)); err != nil {
 		return result, fmt.Errorf("setup: %w", err)
+	}
+	if other != nil {
+		fmt.Fprintln(log, "Doing both actions at the same moment, in different ways...")
+		return CheckPair(ctx, box.URL(), steps, other, config.Allow, config.MaxOrders)
 	}
 	fmt.Fprintln(log, "Doing the action twice, in different ways...")
 	return Check(ctx, box.URL(), steps, config.Allow, config.MaxOrders)
@@ -138,7 +150,7 @@ func (c *checker) runOnce(ctx context.Context) error {
 }
 
 func (c *checker) single(ctx context.Context, url string) (state, error) {
-	events, err := play(ctx, url, c.steps, 1, nil, 0)
+	events, err := play(ctx, url, [][]Step{c.steps}, nil, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +165,7 @@ func (c *checker) test(ctx context.Context, name string, trials []trial) (Test, 
 	test := Test{Name: name}
 	for _, trial := range trials {
 		err := sandbox.WithCopy(ctx, c.url, func(url string) error {
-			events, err := play(ctx, url, c.steps, 2, trial.order, trial.dropAfter)
+			events, err := play(ctx, url, [][]Step{c.steps, c.steps}, trial.order, trial.dropAfter)
 			if err != nil {
 				return err
 			}

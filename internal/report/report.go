@@ -2,6 +2,7 @@ package report
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -14,6 +15,7 @@ import (
 	"github.com/PerryAlex-hub/quakebase/internal/halfway"
 	"github.com/PerryAlex-hub/quakebase/internal/traffic"
 	"github.com/PerryAlex-hub/quakebase/internal/watch"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type Input struct {
@@ -31,12 +33,13 @@ type Input struct {
 }
 
 type Row struct {
-	Query      string
-	BeforeP95  time.Duration
-	Requests   int
-	Slowest    time.Duration
-	Failed     int
-	FirstError error
+	FailingBefore error
+	Query         string
+	BeforeP95     time.Duration
+	Requests      int
+	Slowest       time.Duration
+	Failed        int
+	FirstError    error
 }
 
 type Report struct {
@@ -46,6 +49,7 @@ type Report struct {
 
 func Build(in Input) Report {
 	before := map[string][]time.Duration{}
+	known := failingBefore(in)
 	rows := map[string]*Row{}
 	for _, result := range in.Results {
 		row := rows[result.Query]
@@ -63,7 +67,12 @@ func Build(in Input) Report {
 		}
 		row.Requests++
 		row.Slowest = max(row.Slowest, result.Took)
-		if result.Err != nil {
+		if result.Err == nil {
+			continue
+		}
+		if old := known[result.Query][errorKind(result.Err)]; old != nil {
+			row.FailingBefore = old
+		} else {
 			row.Failed++
 			row.FirstError = cmp.Or(row.FirstError, result.Err)
 		}
@@ -78,6 +87,38 @@ func Build(in Input) Report {
 		return cmp.Or(cmp.Compare(b.Slowest, a.Slowest), cmp.Compare(a.Query, b.Query))
 	})
 	return report
+}
+
+func failingBefore(in Input) map[string]map[string]error {
+	known := map[string]map[string]error{}
+	for _, result := range in.Results {
+		if result.Err == nil || !result.Start.Add(result.Took).Before(in.Start) {
+			continue
+		}
+		if known[result.Query] == nil {
+			known[result.Query] = map[string]error{}
+		}
+		known[result.Query][errorKind(result.Err)] = result.Err
+	}
+	return known
+}
+
+func errorKind(err error) string {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code
+	}
+	return err.Error()
+}
+
+func (r Report) TrafficNotes() []string {
+	var notes []string
+	for _, row := range r.Rows {
+		if row.FailingBefore != nil {
+			notes = append(notes, fmt.Sprintf("%q was already failing before the migration, so the migration is not blamed: %v", row.Query, row.FailingBefore))
+		}
+	}
+	return notes
 }
 
 func (r Report) Problems() []string {
@@ -119,6 +160,10 @@ func (r Report) Write(w io.Writer) {
 		fmt.Fprintf(table, "%s\t%s\t%s\t%d\t%d\n", row.Query, Show(row.BeforeP95), Show(row.Slowest), row.Requests, row.Failed)
 	}
 	table.Flush()
+
+	for _, note := range r.TrafficNotes() {
+		fmt.Fprintln(w, "Note:", note)
+	}
 
 	fmt.Fprintf(w, "\nMost users stuck behind a table lock at once: %d\n", r.Findings.PeakWaiting)
 	for _, lock := range r.Findings.Locks {

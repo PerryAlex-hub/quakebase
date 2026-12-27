@@ -15,10 +15,13 @@ const (
 	idle    = 'I'
 )
 
+const waited = "waited for the other tap"
+
 type Event struct {
-	Tap  int
-	Text string
-	Note string
+	canceled bool
+	Tap      int
+	Text     string
+	Note     string
 }
 
 type outcome struct {
@@ -42,7 +45,7 @@ type player struct {
 	events  []Event
 }
 
-func play(ctx context.Context, url string, steps []Step, taps int, order []int, dropAfter int) ([]Event, error) {
+func play(ctx context.Context, url string, actions [][]Step, order []int, dropAfter int) ([]Event, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	p := &player{}
 	defer func() {
@@ -54,7 +57,7 @@ func play(ctx context.Context, url string, steps []Step, taps int, order []int, 
 	if p.watcher, err = sandbox.Connect(ctx, url, appName); err != nil {
 		return nil, err
 	}
-	for i := range taps {
+	for i, steps := range actions {
 		conn, err := sandbox.Connect(ctx, url, appName)
 		if err != nil {
 			return nil, err
@@ -111,7 +114,7 @@ func (p *player) turn(ctx context.Context, t *tap) error {
 			return err
 		}
 		if blocked {
-			p.events[t.event].Note = "waited for the other tap"
+			p.events[t.event].Note = waited
 			return nil
 		}
 	}
@@ -144,6 +147,7 @@ func (p *player) record(ctx context.Context, t *tap, result outcome) error {
 		return ctx.Err()
 	case errors.As(result.err, &pgErr):
 		event.Note = "failed: " + pgErr.Message
+		event.canceled = pgErr.Code == "40P01" || pgErr.Code == "40001"
 		t.done = true
 	case result.err != nil:
 		return result.err

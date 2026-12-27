@@ -183,6 +183,29 @@ quakebase double --setup schema.sql --action pay.sql
 
 Use `--allow` for tables or columns that may change twice, such as a log. `--max-orders` (default `150`) limits how many step orders it tries.
 
+### Find two actions that clash
+
+Some bugs need two people. A team must keep one owner, so the app counts the owners before it lets one leave. But if the last two leave together, both see two owners:
+
+```sh
+quakebase double demo --owners
+```
+
+```text
+Both at the same moment: not safe
+
+FAIL
+  - Both at the same moment: members has 1 row instead of 2.
+```
+
+`--safe` shows the fixed version. To test your own, put the second action in another file:
+
+```sh
+quakebase double --setup schema.sql --action ana-leaves.sql --other ben-leaves.sql
+```
+
+You don't write any rules. The result must match doing one action after the other, in either order. Anything else is a problem.
+
 ### Test every pull request
 
 Quakebase is also a GitHub Action. It tests the migrations a pull request adds, comments the result and fails the check if it finds problems. Everything runs on your own GitHub runner.
@@ -237,6 +260,7 @@ This builds the database from your older migrations and `seed.sql`, then tests e
 | `--skip-versions` | off | Skip the check for old and new app versions |
 | `--skip-stops` | off | Skip the check for stopping halfway |
 | `--docker` | off | Run the temporary Postgres in Docker |
+| `--setup-transaction` | off | Run each setup file in its own transaction, like most migration tools. Files that can't run in one, such as `CREATE INDEX CONCURRENTLY`, run normally |
 | `--image` | `postgres:16-alpine` | Postgres image to use, such as `pgvector/pgvector:pg16` for extensions (needs `--docker`) |
 | `--cpus`, `--memory` | none | Limit the temporary Postgres (needs `--docker`) |
 
@@ -245,6 +269,10 @@ Run `quakebase run --help` for the full list.
 ### Exit codes
 
 `0` means it passed, `1` means it found problems, and `2` means the test could not run. A CI job can use these to block a pull request.
+
+## Tested on real projects
+
+Quakebase builds the databases of 17 open source projects from their own migration history, from 22 to 914 migration files each. Some needed one extra setup file for tables their migration tool adds.
 
 ## How it works
 
@@ -264,8 +292,9 @@ Run `quakebase run --help` for the full list.
 - The data check compares every row only in tables with a primary key. Other tables only get a row count. Values that were `NULL` before are ignored, so filling them in is fine.
 - Your migration runs several times, on separate databases in one Postgres. Commands that affect the whole server, such as `CREATE ROLE`, fail the second time unless you use `--skip-data`, `--skip-versions` and `--skip-stops` together.
 - The halfway check tries the first 10 stopping points. It assumes you would run the whole file again from the start.
+- Queries that already failed before the migration are reported as a note, not as a problem.
 - The version check runs each query once and only knows the queries in your files.
-- The double action check runs only SQL. It can't see code, payment providers or emails between the steps. It tries two taps, and it switches between them only between statements. Generated ids, and values that differ on every run, are not compared.
+- The double action check runs only SQL. It can't see code, payment providers or emails between the steps. It tries two taps or two actions, and it switches between them only between statements. Generated ids, and values that differ on every run, are not compared.
 - Only Postgres 16 is tested. The default sandbox doesn't include extensions such as pgvector. For those, use `--docker --image` with an image that has them.
 - The default sandbox can't run as root. Use a normal user or `--docker`.
 - Only run SQL files you trust. They run with full rights inside the temporary database.
