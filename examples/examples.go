@@ -34,3 +34,18 @@ var DoublePay string
 
 //go:embed double/safe-pay.sql
 var DoubleSafePay string
+
+//go:embed owners/schema.sql
+var OwnersSchema string
+
+//go:embed owners/ana-leaves.sql
+var OwnersAna string
+
+//go:embed owners/ben-leaves.sql
+var OwnersBen string
+
+//go:embed owners/safe-ana-leaves.sql
+var OwnersSafeAna string
+
+//go:embed owners/safe-ben-leaves.sql
+var OwnersSafeBen string

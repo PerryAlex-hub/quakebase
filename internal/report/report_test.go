@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/PerryAlex-hub/quakebase/internal/traffic"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 var start = time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -49,6 +50,25 @@ func TestProblems(t *testing.T) {
 				t.Errorf("got %q, want %d problems", got, test.want)
 			}
 		})
+	}
+}
+
+func TestDoesNotBlameMigrationForOldFailures(t *testing.T) {
+	duplicate := &pgconn.PgError{Code: "23505", Message: "duplicate key"}
+	missing := &pgconn.PgError{Code: "42P01", Message: "missing table"}
+	report := build(
+		result(time.Second, time.Millisecond, duplicate),
+		result(-time.Second, time.Millisecond, duplicate),
+	)
+	if got := report.Problems(); len(got) != 0 || len(report.TrafficNotes()) != 1 {
+		t.Errorf("got problems %q and notes %q", got, report.TrafficNotes())
+	}
+	report = build(
+		result(-time.Second, time.Millisecond, duplicate),
+		result(time.Second, time.Millisecond, missing),
+	)
+	if got := report.Problems(); len(got) != 1 || !strings.Contains(got[0], "missing table") {
+		t.Errorf("missed a new kind of failure: %q", got)
 	}
 }
 

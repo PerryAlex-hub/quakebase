@@ -16,6 +16,7 @@ import (
 
 	"github.com/PerryAlex-hub/quakebase/examples"
 	"github.com/PerryAlex-hub/quakebase/internal/double"
+	"github.com/PerryAlex-hub/quakebase/internal/migration"
 	"github.com/PerryAlex-hub/quakebase/internal/quake"
 	"github.com/PerryAlex-hub/quakebase/internal/replay"
 	"github.com/PerryAlex-hub/quakebase/internal/sandbox"
@@ -27,7 +28,8 @@ Usage:
   quakebase demo [--safe | --lossy | --rename | --halfway] [flags]
   quakebase run --setup schema.sql --migration change.sql --traffic traffic.sql [flags]
   quakebase double --setup schema.sql --action pay.sql [flags]
-  quakebase double demo [--safe]
+  quakebase double --setup schema.sql --action one.sql --other two.sql [flags]
+  quakebase double demo [--owners] [--safe]
   quakebase version
 
 Run "quakebase run --help" to see every flag.
@@ -115,7 +117,7 @@ func parseFlags(command string, args []string) (output, quake.Config, error) {
 	var out output
 	var setup []string
 	var change, traffic, newTraffic string
-	var safe, lossy, rename, halfway bool
+	var safe, lossy, rename, halfway, setupTransaction bool
 
 	flags := flag.NewFlagSet("quakebase "+command, flag.ContinueOnError)
 	if command == "demo" {
@@ -124,6 +126,7 @@ func parseFlags(command string, args []string) (output, quake.Config, error) {
 		flags.BoolVar(&rename, "rename", false, "run a demo migration that breaks the old app")
 		flags.BoolVar(&halfway, "halfway", false, "run a demo migration that is unsafe to run again if it stops")
 	} else {
+		flags.BoolVar(&setupTransaction, "setup-transaction", false, "run each setup file in its own transaction, like most migration tools")
 		flags.Func("setup", "SQL file that creates tables and fake data (repeatable, runs in order)", func(path string) error {
 			setup = append(setup, path)
 			return nil
@@ -185,7 +188,7 @@ func parseFlags(command string, args []string) (output, quake.Config, error) {
 
 	out.name = filepath.Base(change)
 	var err error
-	if config.Setup, err = readSetup(setup); err != nil {
+	if config.Setup, err = readSetup(setup, setupTransaction); err != nil {
 		return out, config, err
 	}
 	if config.Migration, err = readFile("migration", change); err != nil {
@@ -203,20 +206,23 @@ func parseFlags(command string, args []string) (output, quake.Config, error) {
 func parseDouble(args []string) (double.Config, error) {
 	var config double.Config
 	var setup []string
-	var action string
-	var safe bool
+	var action, other string
+	var safe, owners, setupTransaction bool
 
 	demo := len(args) > 0 && args[0] == "demo"
 	flags := flag.NewFlagSet("quakebase double", flag.ContinueOnError)
 	if demo {
 		args = args[1:]
-		flags.BoolVar(&safe, "safe", false, "run the safe version of the demo payment")
+		flags.BoolVar(&safe, "safe", false, "run the safe version of the demo")
+		flags.BoolVar(&owners, "owners", false, "run a demo where the last two owners of a team leave together")
 	} else {
+		flags.BoolVar(&setupTransaction, "setup-transaction", false, "run each setup file in its own transaction, like most migration tools")
 		flags.Func("setup", "SQL file that creates tables and fake data (repeatable, runs in order)", func(path string) error {
 			setup = append(setup, path)
 			return nil
 		})
 		flags.StringVar(&action, "action", "", "SQL file with the steps of one action, such as a payment")
+		flags.StringVar(&other, "other", "", "optional SQL file with a second action, done at the same moment as the first instead of repeating it")
 	}
 	flags.Func("allow", "table or table.column that may change twice (repeatable)", func(value string) error {
 		config.Allow = append(config.Allow, value)
@@ -232,17 +238,25 @@ func parseDouble(args []string) (double.Config, error) {
 	}
 	if demo {
 		config.Setup, config.Action = examples.DoubleSchema, examples.DoublePay
-		if safe {
+		switch {
+		case owners && safe:
+			config.Setup, config.Action, config.Other = examples.OwnersSchema, examples.OwnersSafeAna, examples.OwnersSafeBen
+		case owners:
+			config.Setup, config.Action, config.Other = examples.OwnersSchema, examples.OwnersAna, examples.OwnersBen
+		case safe:
 			config.Action = examples.DoubleSafePay
 		}
 		return config, nil
 	}
 
 	var err error
-	if config.Setup, err = readSetup(setup); err != nil {
+	if config.Setup, err = readSetup(setup, setupTransaction); err != nil {
 		return config, err
 	}
-	config.Action, err = readFile("action", action)
+	if config.Action, err = readFile("action", action); err != nil || other == "" {
+		return config, err
+	}
+	config.Other, err = readFile("other", other)
 	return config, err
 }
 
@@ -254,7 +268,7 @@ func sandboxFlags(flags *flag.FlagSet, options *sandbox.Options) {
 	flags.StringVar(&options.Memory, "memory", "", "memory limit, such as 512m (needs --docker)")
 }
 
-func readSetup(paths []string) (string, error) {
+func readSetup(paths []string, transaction bool) (string, error) {
 	if len(paths) == 0 {
 		return "", errors.New("--setup is required")
 	}
@@ -263,6 +277,9 @@ func readSetup(paths []string) (string, error) {
 		sql, err := readFile("setup", path)
 		if err != nil {
 			return "", err
+		}
+		if transaction {
+			sql = migration.OwnTransaction(sql)
 		}
 		all.WriteString(sql + "\n;\n")
 	}
