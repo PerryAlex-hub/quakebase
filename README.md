@@ -5,20 +5,56 @@
 
 **Shake your database change before real users do.**
 
-A small migration can lock a table and freeze a live app. Quakebase runs your migration on a temporary Postgres while simulated users are querying it, then shows which requests got stuck, for how long, and which lock caused it. It also checks whether the migration lost or changed any data, whether the old version of your app still works after it, and what happens if it stops halfway. A second command checks what happens when someone taps "Pay" twice.
-
-![Replay of a migration that locked out all 50 users](docs/replay.png)
+A small migration can lock a table and freeze a live app. Quakebase runs your migration on a temporary Postgres while simulated users are querying it, then shows which requests got stuck, for how long, and which lock caused it.
 
 It never connects to your real database. It creates its own, uses it and deletes it.
 
+![Replay of a migration that locked out all 50 users](docs/replay.png)
+
 > Status: early development. Flags and output may change.
 
-## Try it
+## Contents
+
+- [What it checks](#what-it-checks)
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Test your own migration](#test-your-own-migration)
+- [Test actions that run at the same time](#test-actions-that-run-at-the-same-time)
+- [Test every pull request](#test-every-pull-request)
+- [More demos](#more-demos)
+- [Reference](#reference)
+- [How it works](#how-it-works)
+- [Limits](#limits)
+- [Tested on real projects](#tested-on-real-projects)
+- [Contributing](#contributing)
+- [Licence](#licence)
+
+## What it checks
+
+| Question | Command |
+|---|---|
+| Does the migration freeze the app, and which lock causes it? | `quakebase run` |
+| Does it lose or change data? | `quakebase run` |
+| Do the old and new versions of the app both work with it? | `quakebase run` |
+| Is it safe to run again if it stops halfway? | `quakebase run` |
+| What happens when someone taps "Pay" twice? | `quakebase double` |
+| Do two different actions clash when they happen together? | `quakebase double --other` |
+
+## Install
 
 You need [Go 1.27 or newer](https://go.dev/dl/). You don't need Docker or Postgres.
 
 ```sh
 go install github.com/PerryAlex-hub/quakebase/cmd/quakebase@latest
+```
+
+If your terminal can't find `quakebase` afterwards, add Go's `bin` folder to your `PATH`. It is the `bin` folder inside the path that `go env GOPATH` prints.
+
+The first run downloads Postgres and keeps it in your user cache folder (about 75 MB).
+
+## Quick start
+
+```sh
 quakebase demo
 ```
 
@@ -51,71 +87,15 @@ view profile   0.7ms          3.5ms            1188       0
 Most users stuck behind a table lock at once: 0
 ```
 
-### Watch it happen
+These are results from one machine. Yours will differ.
 
-Add `--replay` to save a page that plays the test back:
+To see it happen, save a page that plays the test back and open it in your browser:
 
 ```sh
 quakebase demo --replay replay.html
 ```
 
-Open `replay.html` in your browser. You can pause, slow it down and drag through time to see who got stuck behind which lock. It is one file that works offline, so you can send it to a teammate. It contains your query names, table names and error messages, plus example values if data changed.
-
-### Catch damaged data
-
-Some migrations finish without an error and still ruin data. This one shortens a column to save space:
-
-```sh
-quakebase demo --lossy
-```
-
-```text
-Data check: compared 1600000 rows (tables: 2).
-
-FAIL
-  - "view profile" took up to 2.42s. Your limit is 500.0ms.
-  - "login" took up to 2.42s. Your limit is 500.0ms.
-  - users.country: changed 600000 values, such as "Brazil" to "Brazi".
-```
-
-### Catch changes that break your app
-
-During a release, the old and new versions of an app often run at the same time. This demo renames a column. It takes milliseconds and nobody gets stuck, but it still breaks things:
-
-```sh
-quakebase demo --rename
-```
-
-```text
-Old app on the new database: breaks
-New app on the old database: breaks
-New app on the new database: works
-Advice: No order is safe. Split the change: add the new part, move the app over, then remove the old part.
-
-FAIL
-  - Old app on the new database: "view profile" fails: column "country" does not exist.
-  - New app on the old database: "view profile" fails: column "location" does not exist.
-```
-
-### Catch migrations that are unsafe to run again
-
-A migration can stop halfway because of a timeout, a crash or a lost connection, and the usual fix is to run it again. This demo changes wallet balances from naira to kobo:
-
-```sh
-quakebase demo --halfway
-```
-
-```text
-Stopping halfway: not safe (stopping points tried: 1).
-Advice: use one transaction, or make every step safe to repeat.
-
-FAIL
-  - If it stops after step 1 (UPDATE wallets SET balance = balance * 100), running it again works but leaves wrong data in: wallets.
-```
-
-The second run multiplies every balance by 100 again. Add `--transaction` to see it become safe.
-
-These are results from one machine. Yours will differ.
+You can pause, slow it down and drag through time to see who got stuck behind which lock. It is one file that works offline, so you can send it to a teammate. It contains your query names, table names and error messages, plus example values if data changed.
 
 ## Test your own migration
 
@@ -141,9 +121,11 @@ SELECT * FROM users WHERE id = 1;
 
 If the next version of your app sends different queries, put them in a second file and add `--new-traffic new.sql`. Quakebase then tells you whether to run the migration or release the app first.
 
-See [`examples`](examples) for the files the demo uses.
+The [`examples`](examples) folder has the files the demos use.
 
-### Find double actions
+## Test actions that run at the same time
+
+### One action, twice
 
 People tap "Pay" twice, and apps retry when the connection drops. `quakebase double` runs one action twice and checks that the result matches doing it once:
 
@@ -183,7 +165,7 @@ quakebase double --setup schema.sql --action pay.sql
 
 Use `--allow` for tables or columns that may change twice, such as a log. `--max-orders` (default `150`) limits how many step orders it tries.
 
-### Find two actions that clash
+### Two different actions
 
 Some bugs need two people. A team must keep one owner, so the app counts the owners before it lets one leave. But if the last two leave together, both see two owners:
 
@@ -206,7 +188,7 @@ quakebase double --setup schema.sql --action ana-leaves.sql --other ben-leaves.s
 
 You don't write any rules. The result must match doing one action after the other, in either order. Anything else is a problem.
 
-### Test every pull request
+## Test every pull request
 
 Quakebase is also a GitHub Action. It tests the migrations a pull request adds, comments the result and fails the check if it finds problems. Everything runs on your own GitHub runner.
 
@@ -243,36 +225,125 @@ This builds the database from your older migrations and `seed.sql`, then tests e
 - Pull requests from forks can't comment, so they only get the job summary.
 - Use `pull_request`, not `pull_request_target`, which would give code from forks access to your repository.
 
-### Useful flags
+## More demos
+
+Each demo shows a different kind of problem.
+
+### Damaged data
+
+Some migrations finish without an error and still ruin data. This one shortens a column to save space:
+
+```sh
+quakebase demo --lossy
+```
+
+```text
+Data check: compared 1600000 rows (tables: 2).
+
+FAIL
+  - "view profile" took up to 2.42s. Your limit is 500.0ms.
+  - "login" took up to 2.42s. Your limit is 500.0ms.
+  - users.country: changed 600000 values, such as "Brazil" to "Brazi".
+```
+
+### Changes that break your app
+
+During a release, the old and new versions of an app often run at the same time. This demo renames a column. It takes milliseconds and nobody gets stuck, but it still breaks things:
+
+```sh
+quakebase demo --rename
+```
+
+```text
+Old app on the new database: breaks
+New app on the old database: breaks
+New app on the new database: works
+Advice: No order is safe. Split the change: add the new part, move the app over, then remove the old part.
+
+FAIL
+  - Old app on the new database: "view profile" fails: column "country" does not exist.
+  - New app on the old database: "view profile" fails: column "location" does not exist.
+```
+
+### Migrations that are unsafe to run again
+
+A migration can stop halfway because of a timeout, a crash or a lost connection, and the usual fix is to run it again. This demo changes wallet balances from naira to kobo:
+
+```sh
+quakebase demo --halfway
+```
+
+```text
+Stopping halfway: not safe (stopping points tried: 1).
+Advice: use one transaction, or make every step safe to repeat.
+
+FAIL
+  - If it stops after step 1 (UPDATE wallets SET balance = balance * 100), running it again works but leaves wrong data in: wallets.
+```
+
+The second run multiplies every balance by 100 again. Add `--transaction` to see it become safe.
+
+## Reference
+
+### Flags for `quakebase run`
+
+**Files**
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--setup` | required | SQL file with your tables and fake data. Repeat it for more |
+| `--migration` | required | SQL file with the change to test |
+| `--traffic` | required | SQL file with the queries your users send |
+| `--new-traffic` | none | Queries the next version of your app sends |
+| `--setup-transaction` | off | Run each setup file in its own transaction, like most migration tools. Files that can't run in one, such as `CREATE INDEX CONCURRENTLY`, run normally |
+
+**Traffic and pass marks**
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `--users` | `50` | Users sending queries at the same time |
+| `--pause` | `50ms` | Average pause between a user's queries |
 | `--timeout` | `5s` | How long a user waits before giving up |
+| `--warmup` | `3s` | Normal traffic before the migration starts |
 | `--max-freeze` | `500ms` | Longest acceptable request during the migration |
-| `--max-connections` | `100` | Database connection limit |
+
+**Checks**
+
+| Flag | Default | Meaning |
+|---|---|---|
 | `--transaction` | off | Run the whole migration in one transaction, as some migration tools do |
 | `--allow` | none | A table or `table.column` that is meant to change. Repeat it for more |
-| `--replay` | none | Also save a replay page to this HTML file |
-| `--summary` | none | Also write the report to this file as Markdown |
-| `--new-traffic` | none | Queries the next version of your app sends |
 | `--skip-data` | off | Skip the check for lost or changed data |
 | `--skip-versions` | off | Skip the check for old and new app versions |
 | `--skip-stops` | off | Skip the check for stopping halfway |
+
+**Output**
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--replay` | none | Also save a replay page to this HTML file |
+| `--summary` | none | Also write the report to this file as Markdown |
+
+**Temporary Postgres**
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--max-connections` | `100` | Database connection limit |
 | `--docker` | off | Run the temporary Postgres in Docker |
-| `--setup-transaction` | off | Run each setup file in its own transaction, like most migration tools. Files that can't run in one, such as `CREATE INDEX CONCURRENTLY`, run normally |
 | `--image` | `postgres:16-alpine` | Postgres image to use, such as `pgvector/pgvector:pg16` for extensions (needs `--docker`) |
 | `--cpus`, `--memory` | none | Limit the temporary Postgres (needs `--docker`) |
 
-Run `quakebase run --help` for the full list.
+Run `quakebase run --help` or `quakebase double --help` for the full list.
 
 ### Exit codes
 
-`0` means it passed, `1` means it found problems, and `2` means the test could not run. A CI job can use these to block a pull request.
+| Code | Meaning |
+|---|---|
+| `0` | It passed |
+| `1` | It found problems |
+| `2` | The test could not run |
 
-## Tested on real projects
-
-Quakebase builds the databases of 17 open source projects from their own migration history, from 22 to 914 migration files each. Some needed one extra setup file for tables their migration tool adds.
+A CI job can use these to block a pull request.
 
 ## How it works
 
@@ -299,19 +370,13 @@ Quakebase builds the databases of 17 open source projects from their own migrati
 - The default sandbox can't run as root. Use a normal user or `--docker`.
 - Only run SQL files you trust. They run with full rights inside the temporary database.
 
-## Roadmap
+## Tested on real projects
 
-- [x] Run a migration under traffic and report freezes
-- [x] Check for lost or changed data
-- [x] Check old and new versions of an app against the change
-- [x] Stop a migration halfway and check what it leaves behind
-- [x] Find double actions, such as one payment going through twice
-- [x] GitHub Action that comments on pull requests
-- [x] Replay page with a timeline
+Quakebase builds the databases of 17 open source projects from their own migration history, from 22 to 914 migration files each. Some needed one extra setup file for tables their migration tool adds.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems through [SECURITY.md](SECURITY.md).
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to set up the project and run its tests. Please report security problems through [SECURITY.md](SECURITY.md), not in a public issue.
 
 ## Licence
 
